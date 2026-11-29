@@ -23,6 +23,7 @@ jobs:
       EXPOSE_DEV_OTP: "true"
       ALLOW_MOCK_ADMIN: "true"
       VNPAY_REQUIRE_OTP: "false"   # trong Docker khong co endpoint lay OTP, bo buoc OTP khi chay kiem thu
+      LICENSE_CHECK_MS: "3000"
     steps:
       - uses: actions/checkout@v4
       - run: docker compose up -d --build --wait --wait-timeout 180

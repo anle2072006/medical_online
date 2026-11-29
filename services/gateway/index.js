@@ -8,6 +8,7 @@ const ROUTES = { identity: CONFIG.urls.identity, scheduling: CONFIG.urls.schedul
 const PUBLIC = [['POST', '/api/identity/register'], ['POST', '/api/identity/login'], ['GET', '/api/identity/specialties'], ['POST', '/api/identity/verify-email'], ['POST', '/api/identity/resend-otp']];
 const hits = new Map();      // dem chung: 300 yeu cau/phut/IP
 const authHits = new Map();  // dem rieng cho dang nhap/dang ky: 20 lan/phut/IP
+const AUTH_LIMIT = Number(process.env.AUTH_RATE_LIMIT || 20);  // tăng khi demo chung IP, ví dụ 100
 const AUTH_PATHS = ['/api/identity/login', '/api/identity/register', '/api/identity/verify-email', '/api/identity/resend-otp'];
 // Don bo nho dem moi 60 giay: bo cac dia chi khong con yeu cau trong 1 phut gan day.
 setInterval(() => { const now = Date.now(); for (const m of [hits, authHits]) for (const [k, v] of m) if (!v.length || now - v[v.length - 1] > 60000) m.delete(k); }, 60000).unref();
@@ -32,8 +33,8 @@ app.use((req, res, next) => { // request-id xuyen suot: gateway sinh, moi servic
 });
 app.use((req, res, next) => { // gioi han rieng dang nhap/dang ky chong do mat khau
   if (req.method !== 'POST' || !AUTH_PATHS.includes(req.path)) return next();
-  const now = Date.now(); const h = (authHits.get(req.ip) || []).filter((t) => now - t < 60000); h.push(now); authHits.set(req.ip, h);
-  if (h.length > 20) return res.status(429).json({ error: 'RATE_LIMITED', message: 'Bạn thử đăng nhập/đăng ký quá nhiều lần, vui lòng đợi 1 phút.' });
+  const key = `${req.ip}|${req.path}`; const now = Date.now(); const h = (authHits.get(key) || []).filter((t) => now - t < 60000); h.push(now); authHits.set(key, h);
+  if (h.length > AUTH_LIMIT) return res.status(429).json({ error: 'RATE_LIMITED', message: 'Bạn thử đăng nhập/đăng ký quá nhiều lần, vui lòng đợi 1 phút.' });
   next();
 });
 app.use(C.express.json({ limit: '100kb' }));
@@ -44,6 +45,7 @@ async function forward(req, res, base, rest) {
   if (req.headers.authorization) headers.authorization = req.headers.authorization;
   try {
     const r = await fetch(url, { method: req.method, headers, body: ['GET', 'HEAD'].includes(req.method) ? undefined : JSON.stringify(req.body || {}), signal: AbortSignal.timeout(10000) });
+    for (const h of ['x-total-count', 'x-page', 'x-total-pages']) { const v = r.headers.get(h); if (v) res.set(h, v); }
     res.status(r.status).type(r.headers.get('content-type') || 'application/json').send(Buffer.from(await r.arrayBuffer()));
   } catch (e) {
     res.status(502).json({ error: 'SERVICE_UNAVAILABLE', message: 'Dịch vụ đang tạm thời không phản hồi, vui lòng thử lại sau.' });

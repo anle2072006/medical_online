@@ -38,7 +38,7 @@ services:
   identity:
     <<: *svc
     command: ["node", "services/identity/index.js"]
-    environment: { <<: *env, LICENSE_CHECK_MS: "60000", EXPOSE_DEV_OTP: "${EXPOSE_DEV_OTP:-false}" }   # EXPOSE_DEV_OTP chi bat khi chay kiem thu tu dong
+    environment: { <<: *env,LICENSE_CHECK_MS: "${LICENSE_CHECK_MS:-60000}", EXPOSE_DEV_OTP: "${EXPOSE_DEV_OTP:-false}" }   # EXPOSE_DEV_OTP chi bat khi chay kiem thu tu dong
     healthcheck: { test: ["CMD", "node", "-e", "fetch('http://localhost:3001/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"], interval: 10s, timeout: 5s, retries: 12, start_period: 10s }
   scheduling: { <<: *svc, command: ["node", "services/scheduling/index.js"], healthcheck: { test: ["CMD", "node", "-e", "fetch('http://localhost:3002/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"], interval: 10s, timeout: 5s, retries: 12, start_period: 10s } }
   billing:    { <<: *svc, command: ["node", "services/billing/index.js"], healthcheck: { test: ["CMD", "node", "-e", "fetch('http://localhost:3003/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"], interval: 10s, timeout: 5s, retries: 12, start_period: 10s } }
