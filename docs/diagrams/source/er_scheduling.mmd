@@ -46,7 +46,10 @@ erDiagram
     string id PK
     string slot_id FK
     string patient_id "tham chiếu Identity"
+    string patient_name
     string doctor_id "tham chiếu Identity"
+    string doctor_name
+    string specialty
     string date
     string start
     int fee
@@ -55,6 +58,7 @@ erDiagram
     int retry_count
     string cancelled_by
     int refund_percent
+    bool released "slot đã được nhả"
   }
   appointment_log {
     string appointment_id FK
@@ -62,4 +66,13 @@ erDiagram
     string to_status
     string reason
     string at
+  }
+  outbox {
+    string id PK "= id sự kiện"
+    long seq "thứ tự gửi"
+    bool sent "đã được broker xác nhận"
+    int attempts
+    string created_at
+    string sent_at
+    object msg "id, type, at, data"
   }

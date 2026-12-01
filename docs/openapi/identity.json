@@ -121,7 +121,7 @@
         "parameters": [],
         "responses": {
           "200": {
-            "description": "200 { token, user }"
+            "description": "200 { token, refreshToken, user }"
           },
           "400": {
             "description": "BAD_OTP, OTP_EXPIRED"
@@ -190,7 +190,7 @@
     },
     "/api/identity/login": {
       "post": {
-        "summary": "Dang nhap, tra JWT song 12 gio",
+        "summary": "Dang nhap: tra access token (JWT 15 phut) va refresh token (7 ngay)",
         "tags": [
           "Identity Service"
         ],
@@ -198,7 +198,7 @@
         "parameters": [],
         "responses": {
           "200": {
-            "description": "200 { token, user }"
+            "description": "200 { token, refreshToken, user }"
           },
           "401": {
             "description": "BAD_CREDENTIALS"
@@ -225,6 +225,76 @@
                   "password": {
                     "type": "string",
                     "description": "string"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/identity/refresh": {
+      "post": {
+        "summary": "Doi refresh token lay access token moi va refresh token moi (xoay vong). Token cu bi dung lai thi thu hoi ca chuoi phien",
+        "tags": [
+          "Identity Service"
+        ],
+        "operationId": "post_identity__refresh",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "200 { token, refreshToken, user }"
+          },
+          "400": {
+            "description": "INVALID_FIELD"
+          },
+          "401": {
+            "description": "INVALID_REFRESH"
+          }
+        },
+        "security": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "refreshToken": {
+                    "type": "string",
+                    "description": "string(64)"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/identity/logout": {
+      "post": {
+        "summary": "Dang xuat: thu hoi ca chuoi refresh token cua phien (luon tra 200)",
+        "tags": [
+          "Identity Service"
+        ],
+        "operationId": "post_identity__logout",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "200 { ok }"
+          }
+        },
+        "security": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "refreshToken": {
+                    "type": "string",
+                    "description": "string(64)"
                   }
                 }
               }

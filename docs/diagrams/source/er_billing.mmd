@@ -21,10 +21,19 @@ erDiagram
     string invoice_id FK
     int percent
     int amount
-    string status
+    string status "DONE"
     string refund_ref
   }
   processed_ipn {
     string idempotency_key UK "txnRef:status"
     string at
+  }
+  outbox {
+    string id PK "= id sự kiện"
+    long seq "thứ tự gửi"
+    bool sent "đã được broker xác nhận"
+    int attempts
+    string created_at
+    string sent_at
+    object msg "id, type, at, data"
   }

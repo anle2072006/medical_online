@@ -22,6 +22,7 @@ erDiagram
     string event_type
     string title
     string body
+    string channel "email"
     string status "PENDING SENT FAILED SKIPPED"
     int retry_count
     bool read
@@ -36,4 +37,22 @@ erDiagram
     bool sent24
     bool sent1
     bool active
+  }
+  tele_outbox {
+    string id PK "= id sự kiện"
+    long seq "thứ tự gửi"
+    bool sent "đã được broker xác nhận"
+    int attempts
+    string created_at
+    string sent_at
+    object msg "id, type, at, data"
+  }
+  notify_outbox {
+    string id PK "= id sự kiện"
+    long seq "thứ tự gửi"
+    bool sent "đã được broker xác nhận"
+    int attempts
+    string created_at
+    string sent_at
+    object msg "id, type, at, data"
   }

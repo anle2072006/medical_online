@@ -10,7 +10,9 @@
 | POST | /register | public | Dang ky tai khoan (benh nhan hoac bac si), gui OTP xac minh email |
 | POST | /verify-email | public | Nhap OTP 6 so de kich hoat tai khoan (het han 10 phut, toi da 5 lan sai) |
 | POST | /resend-otp | public | Gui lai OTP (cach nhau 60 giay) |
-| POST | /login | public | Dang nhap, tra JWT song 12 gio |
+| POST | /login | public | Dang nhap: tra access token (JWT 15 phut) va refresh token (7 ngay) |
+| POST | /refresh | public | Doi refresh token lay access token moi va refresh token moi (xoay vong). Token cu bi dung lai thi thu hoi ca chuoi phien |
+| POST | /logout | public | Dang xuat: thu hoi ca chuoi refresh token cua phien (luon tra 200) |
 | GET | /me | any | Thong tin tai khoan hien tai (kem ho so neu la bac si) |
 | GET | /doctors | any | Danh sach bac si dang hoat dong |
 | GET | /doctors/me/status | doctor | Trang thai ho so bac si va nhat ky chuyen trang thai (FSM) |

@@ -2,6 +2,7 @@ erDiagram
   users ||--o| doctors : "user_id (vai trò doctor)"
   users ||--o{ doctor_status_log : "doctor_id"
   users ||--o{ doctor_absences : "doctor_id"
+  users ||--o{ refresh_tokens : "user_id"
   users {
     string id PK
     string email UK
@@ -38,4 +39,22 @@ erDiagram
     string doctor_id FK
     string appointment_id UK
     string at
+  }
+  refresh_tokens {
+    string id PK
+    string user_id FK
+    string family "chuỗi xoay vòng của một phiên"
+    string token_hash UK "SHA-256, không lưu token gốc"
+    bool revoked
+    date expires_at "TTL: Mongo tự xóa khi hết hạn"
+    string created_at
+  }
+  outbox {
+    string id PK "= id sự kiện"
+    long seq "thứ tự gửi"
+    bool sent "đã được broker xác nhận"
+    int attempts
+    string created_at
+    string sent_at
+    object msg "id, type, at, data"
   }
