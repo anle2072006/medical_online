@@ -9,7 +9,7 @@ let bus, sessions;
 async function main() {
   const db = await C.openDb('tele', { sessions: [[{ appointment_id: 1 }, { unique: true }], [{ status: 1 }]] });
   sessions = db.col('sessions');
-  bus = await C.connectBus('tele');
+  bus = await C.connectBus('tele', db);
   const app = C.createApp('tele');
 
   app.get('/sessions/:appointmentId', auth(), wrap(async (req, res) => {

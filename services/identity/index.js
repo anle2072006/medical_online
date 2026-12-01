@@ -6,7 +6,7 @@ const C = require('../../common');
 const { CONFIG, uid, nowIso, HttpError, wrap, auth, internalOnly, callJson, log } = C;
 
 const SPECIALTIES = ['Nội tổng quát', 'Nhi khoa', 'Da liễu', 'Tim mạch', 'Tai mũi họng', 'Thần kinh', 'Mắt', 'Răng hàm mặt'];
-let bus, users, doctors, statusLog, absences;
+let bus, users, doctors, statusLog, absences, refreshTokens;
 
 // ----- Xac minh email bang OTP 6 so (B1): het han 10 phut, toi da 5 lan nhap sai, gui lai moi 60 giay -----
 const OTP_TTL_MS = 10 * 60000, OTP_MAX_TRIES = 5, OTP_RESEND_MS = 60000;
@@ -17,6 +17,14 @@ async function issueOtp(u) {
   await users.set({ id: u.id }, { otp_hash: otpHash(u.id, otp), otp_expires: new Date(Date.now() + OTP_TTL_MS).toISOString(), otp_tries: 0, otp_sent_at: Date.now() });
   bus.publish('user.otp_issued', { userId: u.id, email: u.email, fullName: u.full_name, otp });
   return otp;
+}
+// ----- Refresh token (B3): chuoi ngau nhien, chi luu bam SHA-256; xoay vong moi lan dung; dung lai token cu thi thu hoi ca chuoi (family) -----
+const REFRESH_TTL_MS = 7 * 864e5;
+const hashRt = (t) => crypto.createHash('sha256').update(t).digest('hex');
+async function issueTokens(u, family = uid()) {
+  const refreshToken = crypto.randomBytes(32).toString('hex');
+  await refreshTokens.insert({ id: uid(), user_id: u.id, family, token_hash: hashRt(refreshToken), revoked: false, expires_at: new Date(Date.now() + REFRESH_TTL_MS), created_at: nowIso() });
+  return { token: C.signToken(u), refreshToken, user: { id: u.id, role: u.role, fullName: u.full_name, email: u.email } };
 }
 const unverified = (u) => u.verified === false; // tai khoan cu (khong co truong verified) coi nhu da xac minh
 
@@ -76,9 +84,10 @@ async function main() {
     doctors: [[{ user_id: 1 }, { unique: true }], [{ status: 1 }]],
     doctor_absences: [[{ appointment_id: 1 }, { unique: true }]],
     doctor_status_log: [[{ doctor_id: 1 }]],
+    refresh_tokens: [[{ token_hash: 1 }, { unique: true }], [{ family: 1 }], [{ expires_at: 1 }, { expireAfterSeconds: 0 }]], // TTL: Mongo tu xoa token het han
   });
-  users = db.col('users'); doctors = db.col('doctors'); statusLog = db.col('doctor_status_log'); absences = db.col('doctor_absences');
-  bus = await C.connectBus('identity');
+  users = db.col('users'); doctors = db.col('doctors'); statusLog = db.col('doctor_status_log'); absences = db.col('doctor_absences'); refreshTokens = db.col('refresh_tokens');
+  bus = await C.connectBus('identity', db);
   const app = C.createApp('identity');
 
   app.get('/specialties', (req, res) => res.json(SPECIALTIES));
@@ -128,7 +137,7 @@ async function main() {
       bus.publish('user.registered', { userId: u.id, email: u.email, fullName: u.full_name, role: u.role });
       if (u.role === 'doctor') { const d = await doctors.get({ user_id: u.id }); bus.publish('doctor.registered', { doctorId: u.id, fullName: u.full_name, specialty: d.specialty, licenseNo: d.license_no }); }
     }
-    res.json({ token: C.signToken(u), user: { id: u.id, role: u.role, fullName: u.full_name, email: u.email } });
+    res.json(await issueTokens(u));
   }));
 
   app.post('/resend-otp', wrap(async (req, res) => {
@@ -148,7 +157,34 @@ async function main() {
     if (!u || !bcrypt.compareSync(password, u.password_hash)) throw new HttpError(401, 'BAD_CREDENTIALS', 'Email hoặc mật khẩu chưa đúng.');
     if (unverified(u)) throw new HttpError(403, 'EMAIL_NOT_VERIFIED', 'Email chưa được xác minh. Hãy nhập mã OTP đã gửi về email của bạn.');
     if (u.role === 'doctor' && (await doctors.get({ user_id: u.id })).status === 'deactivated') throw new HttpError(403, 'ACCOUNT_CLOSED', 'Tài khoản bác sĩ đã đóng.');
-    res.json({ token: C.signToken(u), user: { id: u.id, role: u.role, fullName: u.full_name, email: u.email } });
+    res.json(await issueTokens(u));
+  }));
+
+  app.post('/refresh', wrap(async (req, res) => {
+    const { refreshToken } = req.body || {};
+    if (typeof refreshToken !== 'string' || refreshToken.length !== 64) throw new HttpError(400, 'INVALID_FIELD', 'Refresh token không hợp lệ.');
+    const h = hashRt(refreshToken);
+    // Danh dau da dung nguyen tu: hai yeu cau cung luc chi mot yeu cau thang
+    const old = await refreshTokens.claim({ token_hash: h, revoked: false }, { $set: { revoked: true } });
+    if (!old) {
+      const reused = await refreshTokens.get({ token_hash: h });
+      if (reused) await refreshTokens.updateMany({ family: reused.family }, { $set: { revoked: true } }); // token cu bi dung lai: nghi bi danh cap, thu hoi ca chuoi
+      throw new HttpError(401, 'INVALID_REFRESH', 'Phiên đăng nhập không còn hiệu lực, vui lòng đăng nhập lại.');
+    }
+    if (old.expires_at < new Date()) throw new HttpError(401, 'INVALID_REFRESH', 'Phiên đăng nhập đã hết hạn, vui lòng đăng nhập lại.');
+    const u = await users.get({ id: old.user_id });
+    if (!u || unverified(u)) throw new HttpError(401, 'INVALID_REFRESH', 'Phiên đăng nhập không còn hiệu lực, vui lòng đăng nhập lại.');
+    if (u.role === 'doctor' && (await doctors.get({ user_id: u.id })).status === 'deactivated') throw new HttpError(403, 'ACCOUNT_CLOSED', 'Tài khoản bác sĩ đã đóng.');
+    res.json(await issueTokens(u, old.family));
+  }));
+
+  app.post('/logout', wrap(async (req, res) => {
+    const { refreshToken } = req.body || {};
+    if (typeof refreshToken === 'string' && refreshToken.length === 64) {
+      const t = await refreshTokens.get({ token_hash: hashRt(refreshToken) });
+      if (t) await refreshTokens.updateMany({ family: t.family }, { $set: { revoked: true } });
+    }
+    res.json({ ok: true }); // luon ok, khong lo token co ton tai hay khong
   }));
 
   app.get('/me', auth(), wrap(async (req, res) => {

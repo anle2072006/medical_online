@@ -92,7 +92,7 @@ async function main() {
     appointment_log: [[{ appointment_id: 1 }]],
   });
   doctorsCache = db.col('doctors_cache'); shifts = db.col('shifts'); leaves = db.col('leaves'); slots = db.col('slots'); appts = db.col('appointments'); apptLog = db.col('appointment_log');
-  bus = await C.connectBus('scheduling');
+  bus = await C.connectBus('scheduling', db);
   const app = C.createApp('scheduling');
 
   // ----- Tim bac si & slot -----

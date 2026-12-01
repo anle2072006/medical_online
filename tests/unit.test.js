@@ -103,3 +103,59 @@ test('nhieu slot khac nhau khong anh huong nhau', async () => {
   const r = await Promise.all([0, 1, 2].map((i) => R.holdSlot(slots, { id: `s${i}`, version: 0 }, `a${i}`)));
   assert.deepEqual(r, [true, true, true]);
 });
+
+
+// ===== Transactional outbox (B6): su kien khong mat khi RabbitMQ loi =====
+const { createOutbox } = require('../common/outbox');
+function fakeOutbox() { // mo phong collection toi thieu cua wrapCol
+  const rows = [];
+  const match = (r, f) => Object.entries(f).every(([k, v]) => r[k] === v);
+  return {
+    rows,
+    insert: async (d) => { rows.push({ ...d }); },
+    all: async (f, { sort, limit } = {}) => { let l = rows.filter((r) => match(r, f)); if (sort) l = l.sort((a, b) => a.seq - b.seq); return l.slice(0, limit || l.length).map((r) => ({ ...r })); },
+    set: async (f, s) => { const r = rows.find((x) => match(x, f)); if (r) Object.assign(r, s); },
+    update: async (f, u) => { const r = rows.find((x) => match(x, f)); if (r && u.$inc) for (const [k, v] of Object.entries(u.$inc)) r[k] += v; },
+    del: async () => 0,
+  };
+}
+const ev = (id) => ({ id, type: 'x.' + id, data: {} });
+const settle = () => new Promise((r) => setTimeout(r, 20));
+
+test('outbox: gui thanh cong thi danh dau da gui, dung thu tu', async () => {
+  const col = fakeOutbox(); const sent = [];
+  const ob = createOutbox({ col, send: async (m) => { sent.push(m.id); } });
+  await ob.add(ev('a')); await ob.add(ev('b')); await ob.add(ev('c')); await settle();
+  assert.deepEqual(sent, ['a', 'b', 'c']);
+  assert.ok(col.rows.every((r) => r.sent === true));
+});
+test('outbox: broker loi thi su kien van con trong outbox, khoi phuc thi gui lai, khong mat', async () => {
+  const col = fakeOutbox(); const sent = []; let down = true;
+  const ob = createOutbox({ col, send: async (m) => { if (down) throw new Error('rabbitmq down'); sent.push(m.id); } });
+  await ob.add(ev('a')); await ob.add(ev('b')); await settle();
+  assert.deepEqual(sent, []);
+  assert.deepEqual(col.rows.map((r) => r.sent), [false, false]);
+  assert.ok(col.rows[0].attempts >= 1);
+  down = false; await ob.flush();
+  assert.deepEqual(sent, ['a', 'b']);
+});
+test('outbox: loi giua chung giu nguyen thu tu (khong gui b truoc a)', async () => {
+  const col = fakeOutbox(); const sent = []; let failA = true;
+  const ob = createOutbox({ col, send: async (m) => { if (m.id === 'a' && failA) { failA = false; throw new Error('loi 1 lan'); } sent.push(m.id); } });
+  await ob.add(ev('a')); await ob.add(ev('b')); await settle();
+  assert.deepEqual(sent, []);       // a loi nen b khong duoc vuot len
+  await ob.flush(); assert.deepEqual(sent, ['a', 'b']);
+});
+test('outbox: service khoi dong lai (instance moi) gui not cac su kien con ton', async () => {
+  const col = fakeOutbox(); const sent = [];
+  const dead = createOutbox({ col, send: async () => { throw new Error('chet'); } });
+  await dead.add(ev('a')); await settle();
+  const fresh = createOutbox({ col, send: async (m) => { sent.push(m.id); } });
+  await fresh.flush(); assert.deepEqual(sent, ['a']);
+});
+test('outbox: da gui roi thi khong gui lai', async () => {
+  const col = fakeOutbox(); const sent = [];
+  const ob = createOutbox({ col, send: async (m) => { sent.push(m.id); } });
+  await ob.add(ev('a')); await settle(); await ob.flush(); await ob.flush();
+  assert.deepEqual(sent, ['a']);
+});

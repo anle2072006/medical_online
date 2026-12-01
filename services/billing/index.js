@@ -21,7 +21,7 @@ async function main() {
     processed_ipn: [[{ idempotency_key: 1 }, { unique: true }]],
   });
   invoices = db.col('invoices'); payments = db.col('payments'); refunds = db.col('refunds'); processedIpn = db.col('processed_ipn');
-  bus = await C.connectBus('billing');
+  bus = await C.connectBus('billing', db);
   const app = C.createApp('billing');
 
   const view = async (i) => {

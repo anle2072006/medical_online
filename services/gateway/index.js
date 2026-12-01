@@ -5,7 +5,7 @@ const C = require('../../common');
 const { CONFIG, auth, wrap } = C;
 
 const ROUTES = { identity: CONFIG.urls.identity, scheduling: CONFIG.urls.scheduling, billing: CONFIG.urls.billing, records: CONFIG.urls.records, tele: CONFIG.urls.tele, notify: CONFIG.urls.notify };
-const PUBLIC = [['POST', '/api/identity/register'], ['POST', '/api/identity/login'], ['GET', '/api/identity/specialties'], ['POST', '/api/identity/verify-email'], ['POST', '/api/identity/resend-otp']];
+const PUBLIC = [['POST', '/api/identity/register'], ['POST', '/api/identity/login'], ['GET', '/api/identity/specialties'], ['POST', '/api/identity/verify-email'], ['POST', '/api/identity/resend-otp'], ['POST', '/api/identity/refresh'], ['POST', '/api/identity/logout']];
 const hits = new Map();      // dem chung: 300 yeu cau/phut/IP
 const authHits = new Map();  // dem rieng cho dang nhap/dang ky: 20 lan/phut/IP
 const AUTH_LIMIT = Number(process.env.AUTH_RATE_LIMIT || 20);  // tăng khi demo chung IP, ví dụ 100

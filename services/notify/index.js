@@ -48,7 +48,7 @@ async function main() {
     reminders: [[{ appointment_id: 1 }, { unique: true }], [{ active: 1 }]],
   });
   users = db.col('users'); notifications = db.col('notifications'); reminders = db.col('reminders');
-  const bus = await C.connectBus('notify');
+  const bus = await C.connectBus('notify', db);
   const app = C.createApp('notify');
   const on = (t, fn) => bus.on(t, async (d) => fn(d));
 

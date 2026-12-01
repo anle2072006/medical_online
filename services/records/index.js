@@ -27,7 +27,7 @@ async function main() {
   });
   apptsCache = db.col('appts'); records = db.col('records'); drugs = db.col('drugs'); prescriptions = db.col('prescriptions'); accessLogs = db.col('access_logs');
   if (!(await drugs.count())) for (const [i, s] of DRUGS.entries()) { const [name, unit] = s.split('|'); await drugs.insertIgnore({ id: i + 1, name, unit }); }
-  bus = await C.connectBus('records');
+  bus = await C.connectBus('records', db);
   const app = C.createApp('records');
 
   app.get('/drugs', auth(), wrap(async (req, res) => res.json(await drugs.all({}, { sort: { name: 1 } }))));

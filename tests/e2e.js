@@ -157,6 +157,22 @@ const mk = async (role, name, extra = {}) => {
   check('benh nhan khong dang ky ca duoc -> 403', (await api('/api/scheduling/shifts', { method: 'POST', token: p1.token, body: shift })).status === 403);
   check('webhook/internal khong lo ra ngoai gateway', (await api('/api/billing/webhooks/vnpay-ipn', { method: 'POST', body: {} })).status === 404);
 
+  console.log('11b. Refresh token (B3)');
+  const rtU = p1; // dung lai tai khoan co san de tiet kiem luot dang ky/dang nhap
+  const rtLogin = await api('/api/identity/login', { method: 'POST', body: { email: rtU.email, password: 'secret123' } });
+  const rt1 = rtLogin.body.refreshToken;
+  check('login tra refreshToken 64 ky tu', typeof rt1 === 'string' && rt1.length === 64);
+  const rf = await api('/api/identity/refresh', { method: 'POST', body: { refreshToken: rt1 } });
+  check('refresh doi duoc access token moi va refresh token moi', rf.status === 200 && rf.body.token && rf.body.refreshToken && rf.body.refreshToken !== rt1);
+  check('access token moi dung duoc', (await api('/api/identity/me', { token: rf.body.token })).status === 200);
+  const reuse = await api('/api/identity/refresh', { method: 'POST', body: { refreshToken: rt1 } });
+  check('dung lai refresh token cu -> 401 INVALID_REFRESH', reuse.status === 401 && reuse.body.error === 'INVALID_REFRESH');
+  check('dung lai token cu thu hoi ca chuoi: token moi cung het hieu luc', (await api('/api/identity/refresh', { method: 'POST', body: { refreshToken: rf.body.refreshToken } })).status === 401);
+  const rt3 = (await api('/api/identity/login', { method: 'POST', body: { email: rtU.email, password: 'secret123' } })).body.refreshToken;
+  await api('/api/identity/logout', { method: 'POST', body: { refreshToken: rt3 } });
+  check('sau logout refresh token bi thu hoi', (await api('/api/identity/refresh', { method: 'POST', body: { refreshToken: rt3 } })).status === 401);
+  check('refresh token sai dinh dang -> 400', (await api('/api/identity/refresh', { method: 'POST', body: { refreshToken: 'abc' } })).status === 400);
+
   console.log('11. Xac minh email (OTP) va gioi han du lieu nhap');
   const em = `otp.${run}@test.vn`; const reg = { role: 'patient', email: em, password: 'secret123', fullName: 'Nguoi Moi' };
   const r0 = await api('/api/identity/register', { method: 'POST', body: reg });

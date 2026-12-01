@@ -5,6 +5,7 @@ const express = require('express');
 const jwt = require('jsonwebtoken');
 const amqp = require('amqplib');
 const { MongoClient } = require('mongodb');
+const { createOutbox } = require('./outbox');
 
 const env = process.env;
 const CONFIG = {
@@ -103,12 +104,14 @@ async function openDb(service, indexes = {}) {
   const database = client.db(`${service}_db`);
   const cols = {};
   const db = { name: `${service}_db`, col: (n) => (cols[n] = cols[n] || wrapCol(database.collection(n))) };
+  indexes = { outbox: [[{ id: 1 }, { unique: true }], [{ sent: 1, seq: 1 }]], ...indexes }; // moi service deu co outbox (B6)
   for (const [name, list] of Object.entries(indexes)) for (const [keys, opts] of list) await database.collection(name).createIndex(keys, opts || {});
   return db;
 }
 
 // ---------- Event bus (RabbitMQ topic exchange + dead-letter queue) ----------
-async function connectBus(service) {
+// `db` (ket qua openDb) cua chinh service: neu co thi su kien di qua outbox (B6), neu khong thi gui thang nhu truoc.
+async function connectBus(service, db) {
   const url = env.RABBITMQ_URL || 'amqp://localhost';
   let conn;
   for (let i = 0; ; i++) {
@@ -121,14 +124,29 @@ async function connectBus(service) {
   conn.on('close', die('dong ket noi'));
   const ch = await conn.createChannel();
   ch.on('error', die('loi kenh'));
+  const pubCh = await conn.createConfirmChannel(); // kenh rieng cho publish, co xac nhan cua broker
+  pubCh.on('error', die('loi kenh publish'));
   await ch.assertExchange('clinic.events', 'topic', { durable: true });
   await ch.assertExchange('clinic.dlx', 'topic', { durable: true });
   const handlers = {};
+  const sendMsg = (msg) => new Promise((resolve, reject) => {
+    pubCh.publish('clinic.events', msg.type, Buffer.from(JSON.stringify(msg)), { persistent: true, contentType: 'application/json', messageId: msg.id }, (err) => {
+      if (err) return reject(err);
+      log(service, '->', msg.type); resolve();
+    });
+  });
+  const outbox = db ? createOutbox({ col: db.col('outbox'), send: sendMsg, log: (m) => log(service, m) }) : null;
+  if (outbox) { // khoi dong: gui lai su kien con ton (neu service chet truoc do), sau do quet dinh ky
+    outbox.flush().catch(() => {});
+    setInterval(() => outbox.flush().catch(() => {}), 3000).unref();
+    setInterval(() => outbox.cleanup().catch(() => {}), 36e5).unref();
+  }
   const bus = {
     publish(type, data) {
       const msg = { id: uid(), type, at: nowIso(), data };
-      ch.publish('clinic.events', type, Buffer.from(JSON.stringify(msg)), { persistent: true, contentType: 'application/json' });
-      log(service, '->', type);
+      if (!outbox) { sendMsg(msg).catch((e) => log(service, `gui ${type} loi: ${e.message}`)); return; }
+      // Ghi outbox truoc; neu chinh viec ghi outbox loi thi gui thang de khong mat su kien
+      outbox.add(msg).catch((e) => { log(service, `outbox loi (${e.message}), gui thang ${type}`); sendMsg(msg).catch(() => {}); });
     },
     on(type, fn) { handlers[type] = fn; },
     async start(patterns) {
@@ -158,7 +176,9 @@ async function connectBus(service) {
 }
 
 // ---------- Xac thuc ----------
-const signToken = (user) => jwt.sign({ id: user.id, role: user.role, name: user.full_name || user.name }, CONFIG.jwtSecret, { expiresIn: '12h' });
+// Access token song ngan (mac dinh 15 phut); phien dai han duoc giu bang refresh token o identity (B3).
+const ACCESS_TTL = env.ACCESS_TOKEN_TTL || '15m';
+const signToken = (user) => jwt.sign({ id: user.id, role: user.role, name: user.full_name || user.name }, CONFIG.jwtSecret, { expiresIn: ACCESS_TTL });
 function auth(...roles) {
   return (req, res, next) => {
     const h = req.headers.authorization || '';

@@ -11,7 +11,7 @@ const ymd = (d) => `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDat
 const initials = (n) => String(n || '?').trim().split(/\s+/).slice(-2).map((w) => w[0]).join('').toUpperCase();
 const ago = (iso) => { const m = Math.round((Date.now() - new Date(iso)) / 60000); return m < 1 ? 'vừa xong' : m < 60 ? `${m} phút trước` : m < 1440 ? `${Math.round(m / 60)} giờ trước` : new Date(iso).toLocaleDateString('vi-VN'); };
 
-const state = { token: localStorage.getItem('sina_token'), user: JSON.parse(localStorage.getItem('sina_user') || 'null'), timers: [] };
+const state = { token: localStorage.getItem('sina_token'), refresh: localStorage.getItem('sina_refresh'), user: JSON.parse(localStorage.getItem('sina_user') || 'null'), timers: [] };
 const VIEWS = { patient: {}, doctor: {} };
 const NAV = {
   patient: [['dashboard', 'Tổng quan'], ['book', 'Đặt lịch khám'], ['appointments', 'Lịch hẹn của tôi'], ['records', 'Bệnh án và đơn thuốc'], ['notifications', 'Thông báo']],
@@ -24,9 +24,10 @@ const REASON = { LICENSE_INVALID: 'Số giấy phép không hợp lệ', LICENSE
 const badge = (s, label = APPT_LABEL) => `<span class="badge ${APPT_CLASS[s] || ''}">${esc(label[s] || s)}</span>`;
 
 // ---------- API ----------
-async function api(path, { method = 'GET', body } = {}) {
+async function api(path, { method = 'GET', body } = {}, retried = false) {
   const r = await fetch(`/api${path}`, { method, headers: { 'content-type': 'application/json', ...(state.token ? { authorization: `Bearer ${state.token}` } : {}) }, body: body ? JSON.stringify(body) : undefined });
   const t = await r.text(); let j; try { j = t ? JSON.parse(t) : {}; } catch { j = {}; }
+  if (r.status === 401 && state.token && !retried && await refreshSession()) return api(path, { method, body }, true); // het han access token: tu lay token moi roi thu lai mot lan
   if (r.status === 401 && state.token) { logout(); throw new Error('Phiên đăng nhập đã hết hạn.'); }
   if (!r.ok) { const e = new Error(j.message || 'Có lỗi xảy ra, vui lòng thử lại.'); e.code = j.error; e.status = r.status; throw e; }
   return j;
@@ -38,8 +39,16 @@ function modal(html) {
   v.close = () => v.remove(); v.addEventListener('mousedown', (e) => { if (e.target === v) v.close(); });
   document.body.append(v); return v;
 }
-function setSession(token, user) { state.token = token; state.user = user; localStorage.setItem('sina_token', token); localStorage.setItem('sina_user', JSON.stringify(user)); }
-function logout() { state.token = null; state.user = null; localStorage.removeItem('sina_token'); localStorage.removeItem('sina_user'); location.hash = '#/'; route(); }
+function setSession(token, user, refresh) { state.token = token; state.user = user; localStorage.setItem('sina_token', token); localStorage.setItem('sina_user', JSON.stringify(user)); if (refresh) { state.refresh = refresh; localStorage.setItem('sina_refresh', refresh); } }
+let refreshing = null; // nhieu yeu cau cung bi 401 chi goi refresh mot lan
+function refreshSession() {
+  if (!state.refresh) return Promise.resolve(false);
+  if (!refreshing) refreshing = fetch('/api/identity/refresh', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ refreshToken: state.refresh }) })
+    .then(async (r) => { if (!r.ok) return false; const j = await r.json(); setSession(j.token, j.user, j.refreshToken); return true; })
+    .catch(() => false).finally(() => { refreshing = null; });
+  return refreshing;
+}
+function logout() { if (state.refresh) fetch('/api/identity/logout', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ refreshToken: state.refresh }) }).catch(() => {}); state.token = null; state.user = null; state.refresh = null; localStorage.removeItem('sina_token'); localStorage.removeItem('sina_user'); localStorage.removeItem('sina_refresh'); location.hash = '#/'; route(); }
 const every = (ms, fn) => state.timers.push(setInterval(fn, ms));
 
 // ---------- Hinh minh hoa & bieu do ----------
@@ -89,7 +98,7 @@ function verifyPage(email, justSent) {
     ev.preventDefault(); const btn = $('#f .btn'); btn.disabled = true; $('#e').innerHTML = '';
     try {
       const r = await api('/identity/verify-email', { method: 'POST', body: { email, otp: new FormData(ev.target).get('otp').trim() } });
-      setSession(r.token, r.user); location.hash = '#/dashboard'; route();
+      setSession(r.token, r.user, r.refreshToken); location.hash = '#/dashboard'; route();
     } catch (e) { $('#e').innerHTML = `<div class="err">${esc(e.message)}</div>`; btn.disabled = false; }
   });
   $('#resend').addEventListener('click', async (ev) => {
@@ -112,7 +121,7 @@ ${role === 'doctor' ? `<div class="row2"><label class="field"><span>Chuyên khoa
       try {
         if (mode === 'register') { await api('/identity/register', { method: 'POST', body: { ...f, role } }); return verifyPage(f.email, true); }
         const r = await api('/identity/login', { method: 'POST', body: { email: f.email, password: f.password } });
-        setSession(r.token, r.user); location.hash = '#/dashboard'; route();
+        setSession(r.token, r.user, r.refreshToken); location.hash = '#/dashboard'; route();
       } catch (e) {
         if (e.code === 'EMAIL_NOT_VERIFIED') return verifyPage(f.email, false);
         $('#e').innerHTML = `<div class="err">${esc(e.message)}</div>`; btn.disabled = false;
