@@ -51,8 +51,8 @@ npm run dev          # chạy 8 tiến trình, mở http://localhost:8080
 
 | Lệnh | Cần hệ thống chạy? | Nội dung |
 |---|---|---|
-| `npm run test:unit` | Không | 37 kiểm thử đơn vị (`node:test`): 5 luật duyệt ca, tỷ lệ hoàn tiền, bảng chuyển trạng thái FSM, optimistic locking với 20 yêu cầu đồng thời |
-| `npm test` | Có | 68 kiểm tra end-to-end qua gateway: đặt lịch, thanh toán OTP, Saga hoàn tiền, FHIR, xác minh email, giới hạn dữ liệu nhập, giới hạn tần suất |
+| `npm run test:unit` | Không | 42 kiểm thử đơn vị (`node:test`): 5 luật duyệt ca, tỷ lệ hoàn tiền, bảng chuyển trạng thái FSM, optimistic locking với 20 yêu cầu đồng thời, transactional outbox, refresh token |
+| `npm test` | Có | 75 kiểm tra end-to-end qua gateway: đặt lịch, thanh toán OTP, Saga hoàn tiền, FHIR, xác minh email, refresh token (mục 11b), giới hạn dữ liệu nhập, giới hạn tần suất |
 | `npm run test:concurrency` | Có | 20 bệnh nhân cùng đặt một slot: đúng 1 thành công, 19 nhận `SLOT_TAKEN` (mất khoảng 2 phút vì gateway giới hạn 20 lần đăng ký/phút) |
 | `npm run dlq:replay` | Có | Phát lại sự kiện trong dead-letter queue (`--dry-run` để chỉ xem, `--service=billing` để chọn service) |
 
@@ -78,6 +78,14 @@ Mặc định email chỉ được **ghi log** (giả lập) để chạy đư�
 ## Đăng ký và xác minh email
 
 Đăng ký xong, hệ thống gửi **OTP 6 số** về email (hết hạn sau 10 phút, tối đa 5 lần nhập sai, gửi lại cách nhau 60 giây). Tài khoản chưa xác minh không đăng nhập được (`EMAIL_NOT_VERIFIED`); với bác sĩ, việc xác thực giấy phép chỉ bắt đầu sau khi email được xác minh. Nếu chưa cấu hình SMTP, mã OTP chỉ hiện trong log: `docker compose logs notify`.
+
+## Phiên đăng nhập (refresh token)
+
+Đăng nhập trả **access token 15 phút** (JWT) và **refresh token 7 ngày**. Refresh token chỉ lưu dạng SHA-256 trong `identity_db.refresh_tokens` (có chỉ mục TTL tự xóa khi hết hạn), xoay vòng mỗi lần dùng; dùng lại token cũ thì thu hồi cả chuỗi phiên. `POST /api/identity/refresh` đổi token, `POST /api/identity/logout` thu hồi phiên; giao diện tự gia hạn khi gặp 401. Muốn thử nhanh, đặt `ACCESS_TOKEN_TTL=1m` trong `.env` rồi `docker compose up -d` (xóa dòng này sau khi thử).
+
+## Gửi sự kiện tin cậy (outbox)
+
+Mỗi service ghi sự kiện vào collection `outbox` của database mình trước, rồi một relay gửi lên RabbitMQ và chỉ đánh dấu `sent: true` khi broker xác nhận; lỗi thì gửi lại (quét mỗi 3 giây, dọn bản ghi đã gửi cũ hơn 1 ngày). Nhờ vậy sự kiện không mất khi RabbitMQ tạm lỗi hoặc service chết sau khi ghi. Giới hạn của cách làm này nằm ở mục Hạn chế bên dưới.
 
 ## Thử nhanh (demo)
 
@@ -129,20 +137,13 @@ Biến môi trường chính: `JWT_SECRET`, `INTERNAL_KEY`, `WEBHOOK_SECRET`, `D
 
 ## Hạn chế đã biết
 
-- Chỉ có **access token** sống 12 giờ, **chưa có refresh token** (đăng nhập lại khi hết hạn).
-- Sự kiện được phát lên RabbitMQ sau khi ghi dữ liệu, chưa dùng transactional outbox: nếu RabbitMQ không phản hồi đúng lúc đó, sự kiện có thể mất.
+- **Outbox chưa cùng giao dịch với dữ liệu nghiệp vụ**: sự kiện được ghi vào collection `outbox` *sau* khi ghi dữ liệu, không trong cùng một giao dịch, vì MongoDB đơn lẻ không có giao dịch nhiều document (cần replica set). Rủi ro chỉ còn khi service chết đúng giữa hai lần ghi liên tiếp.
+- Sự kiện được giao **ít nhất một lần** (có thể trùng); các consumer xử lý idempotent (`insertIgnore`, `claim`). Chạy nhiều bản của cùng một service có thể gửi trùng outbox, vẫn an toàn vì consumer idempotent.
 - MongoDB chưa bật xác thực (các service dùng chung một máy chủ, tách bằng database riêng); cổng 27030 chỉ nên mở trên máy chạy đồ án.
 - Cổng thanh toán, xác thực giấy phép, Jitsi công cộng (`meet.jit.si`) đều là giả lập hoặc dịch vụ thử nghiệm.
 - Giao diện chưa rà soát đầy đủ trên điện thoại; danh sách lịch hẹn trên giao diện hiển thị tối đa 100 mục gần nhất (API có phân trang `?page=&limit=`).
 - Swagger UI tại `/docs` tải thư viện từ cdnjs nên cần Internet khi mở trang; các file đặc tả `docs/openapi/*.json` vẫn dùng được offline.
-- Có lỗ hổng đã công bố ở nodemailer 6.x: xem mục nâng cấp bên dưới.
 
-## Nâng cấp nodemailer (bắt buộc trước khi nộp)
+## Nodemailer
 
-Cần chạy một lần khi có mạng, vì phải cập nhật cả `package-lock.json` (Dockerfile dùng `npm ci` nên sửa tay `package.json` mà không cập nhật lock sẽ làm build lỗi):
-
-```bash
-npm install nodemailer@latest      # cần bản 10.0.9 trở lên
-npm audit --omit=dev               # phải báo 0 vulnerabilities
-git add package.json package-lock.json
-```
+`package-lock.json` đã ở nodemailer 10.6.1 (các lỗ hổng đã công bố được vá từ bản 10.0.9). Trước khi nộp chạy `npm audit --omit=dev` để xác nhận 0 lỗ hổng; nếu `npm audit` báo bản mới hơn, cập nhật bằng `npm install nodemailer@latest` và commit cả `package-lock.json` (Dockerfile dùng `npm ci`).
