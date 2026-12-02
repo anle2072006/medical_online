@@ -1,6 +1,6 @@
 'use strict';
 // Transactional outbox: su kien duoc ghi ben vung vao collection `outbox` cua chinh database service truoc,
-function createOutbox({ col, send, log = () => {}, batch = 100, now = () => new Date().toISOString() }) {
+function createOutbox({ col, send, log = () => {}, batch = 100, now = () => new Date().toISOString(), scrub = null }) {
   let last = 0, flushing = false, again = false;
   const nextSeq = () => (last = Math.max(last + 1, Date.now() * 1000)); // tang dan trong tien trinh: giu thu tu gui
 
@@ -14,7 +14,7 @@ function createOutbox({ col, send, log = () => {}, batch = 100, now = () => new 
         for (const o of list) {
           try { await send(o.msg); }
           catch (e) { log(`outbox: gui ${o.msg.type} loi, se thu lai (${e.message})`); await col.update({ id: o.id }, { $inc: { attempts: 1 } }).catch(() => {}); again = false; return; }
-          await col.set({ id: o.id }, { sent: true, sent_at: now() });
+          await col.set({ id: o.id }, { sent: true, sent_at: now(), ...(scrub ? { msg: scrub(o.msg) } : {}) });
         }
         if (list.length === batch) again = true;
       } while (again);

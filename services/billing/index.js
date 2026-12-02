@@ -33,24 +33,35 @@ async function main() {
     res.json(await Promise.all((await invoices.all(f, { sort: { created_at: -1 } })).map(view)));
   }));
 
+  const claimIpn = async (key) => {
+    if (await processedIpn.insertIgnore({ idempotency_key: key, state: 'processing', at: nowIso() })) return true;
+    const stale = new Date(Date.now() - 30000).toISOString(); // lan truoc chet giua chung: cho xu ly lai (ban ghi cu khong co state coi nhu da xong)
+    return !!(await processedIpn.claim({ idempotency_key: key, state: 'processing', at: { $lt: stale } }, { $set: { at: nowIso() } }));
+  };
   // Webhook tu cong thanh toan: xac thuc chu ky + idempotency (cong thanh toan co the goi nhieu lan).
   app.post('/webhooks/vnpay-ipn', wrap(async (req, res) => {
     const { txnRef, status, amount, signature } = req.body || {};
     if (signature !== sign(`${txnRef}|${status}|${amount}`)) throw new HttpError(401, 'BAD_SIGNATURE');
     const key = `${txnRef}:${status}`;
-    if (!(await processedIpn.insertIgnore({ idempotency_key: key, at: nowIso() }))) { log('billing', `IPN trung ${key}: bo qua`); return res.json({ duplicate: true }); }
-    const pay = await payments.get({ txn_ref: txnRef });
-    if (!pay) throw new HttpError(404, 'TXN_NOT_FOUND');
-    const inv = await invoices.get({ id: pay.invoice_id });
-    if (status === '00') {
-      await payments.set({ id: pay.id }, { status: 'SUCCESS' });
-      await invoices.set({ id: inv.id }, { status: 'PAID' });
-      bus.publish('payment.completed', { appointmentId: inv.appointment_id, invoiceId: inv.id, patientId: inv.patient_id, amount: inv.amount, txnRef });
-    } else {
-      await payments.set({ id: pay.id }, { status: 'FAILED' });
-      await invoices.update({ id: inv.id, status: { $ne: 'PAID' } }, { $set: { status: 'FAILED' } });
-      bus.publish('payment.failed', { appointmentId: inv.appointment_id, invoiceId: inv.id, patientId: inv.patient_id, attempt: inv.attempts });
-    }
+    // Giu khoa idempotency TRUOC khi xu ly de hai IPN den cung luc khong chay song song, nhung chi tinh la "da xong" khi xu ly thanh cong:
+    //  - xu ly loi (vd TXN_NOT_FOUND) thi tra khoa de lan cong goi lai van duoc xu ly;
+    //  - service chet giua chung thi khoa o trang thai 'processing' qua 30 giay se cho phep xu ly lai.
+    if (!(await claimIpn(key))) { log('billing', `IPN trung ${key}: bo qua`); return res.json({ duplicate: true }); }
+    try {
+      const pay = await payments.get({ txn_ref: txnRef });
+      if (!pay) throw new HttpError(404, 'TXN_NOT_FOUND');
+      const inv = await invoices.get({ id: pay.invoice_id });
+      if (status === '00') {
+        await payments.set({ id: pay.id }, { status: 'SUCCESS' });
+        await invoices.set({ id: inv.id }, { status: 'PAID' });
+        bus.publish('payment.completed', { appointmentId: inv.appointment_id, invoiceId: inv.id, patientId: inv.patient_id, amount: inv.amount, txnRef });
+      } else {
+        await payments.set({ id: pay.id }, { status: 'FAILED' });
+        await invoices.update({ id: inv.id, status: { $ne: 'PAID' } }, { $set: { status: 'FAILED' } });
+        bus.publish('payment.failed', { appointmentId: inv.appointment_id, invoiceId: inv.id, patientId: inv.patient_id, attempt: inv.attempts });
+      }
+      await processedIpn.set({ idempotency_key: key }, { state: 'done', at: nowIso() });
+    } catch (e) { await processedIpn.del({ idempotency_key: key }).catch(() => {}); throw e; }
     res.json({ ok: true });
   }));
 
@@ -83,11 +94,16 @@ async function main() {
     if (!inv || !['PAID', 'REFUNDING'].includes(inv.status)) return done(0); // chua tra tien hoac da hoan roi
     const amount = Math.round((inv.amount * d.percent) / 100);
     const pay = await payments.get({ invoice_id: inv.id, status: 'SUCCESS' });
+    // Ghi y dinh hoan tien (PENDING) truoc khi goi cong, roi goi kem khoa idempotency co dinh theo hoa don:
+    // su kien giao lai sau khi service chet thi dung lai ban ghi cu va cung khoa, cong khong hoan lan thu hai.
+    let rf = await refunds.get({ invoice_id: inv.id });
+    if (rf && rf.status === 'DONE') { await invoices.set({ id: inv.id }, { status: 'REFUNDED' }); return done(rf.amount); }
+    if (!rf) { rf = { id: uid(), invoice_id: inv.id, percent: d.percent, amount, status: 'PENDING', refund_ref: null, created_at: nowIso() }; await refunds.insert(rf); }
     await invoices.set({ id: inv.id }, { status: 'REFUNDING' });
-    const r = await callJson(`${CONFIG.urls.mock}/vnpay/refund`, { method: 'POST', body: { txnRef: pay.txn_ref, amount } }); // loi -> bus thu lai, qua so lan -> dead-letter queue
-    await refunds.insert({ id: uid(), invoice_id: inv.id, percent: d.percent, amount, status: 'DONE', refund_ref: r.refundRef, created_at: nowIso() });
+    const r = await callJson(`${CONFIG.urls.mock}/vnpay/refund`, { method: 'POST', body: { txnRef: pay.txn_ref, amount: rf.amount, idempotencyKey: `refund-${inv.id}` } }); // loi -> bus thu lai, qua so lan -> dead-letter queue
+    await refunds.set({ id: rf.id }, { status: 'DONE', refund_ref: r.refundRef });
     await invoices.set({ id: inv.id }, { status: 'REFUNDED' });
-    done(amount);
+    done(rf.amount);
   });
   await bus.start();
   C.finish(app, 'billing', 3003);

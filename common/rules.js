@@ -11,8 +11,19 @@ const localDate = (date, hhmm) => new Date(`${date}T${hhmm}:00`);
 const REJECT = { NOT_VERIFIED: 'DOCTOR_NOT_VERIFIED', OUT_OF_HOURS: 'OUT_OF_HOURS', OVERLAP: 'SHIFT_OVERLAP', OVER_LIMIT: 'OVER_LIMIT', TOO_LATE: 'TOO_LATE' };
 const OPEN = '07:00', CLOSE = '20:00', MAX_DAY_MIN = 480, MIN_LEAD_MS = 24 * 36e5;
 
+// Kiem tra dau vao ca lam: thu la so nguyen 0..6, gio HH:mm co that (00:00..23:59), ngay YYYY-MM-DD co that (khong co 2026-02-31).
+const validWeekday = (w) => Number.isInteger(w) && w >= 0 && w <= 6;
+const validTime = (s) => typeof s === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(s);
+const validDate = (s) => {
+  if (typeof s !== 'string' || !/^\d{4}-\d\d-\d\d$/.test(s)) return false;
+  const d = new Date(`${s}T00:00:00`);
+  return !Number.isNaN(d.getTime()) && ymd(d) === s;
+};
+
 // Lan dien ra dau tien cua ca: ngay >= startDate co dung thu `weekday`.
 function firstOccurrence(shift) {
+  // weekday khong nguyen (vd 1.5) thi vong lap duoi day khong bao gio dung: chan truoc de khong treo ca service
+  if (!validWeekday(shift.weekday) || !validDate(shift.startDate)) throw new RangeError('Ca khong hop le: weekday phai la so nguyen 0..6 va startDate phai la ngay co that.');
   const d = new Date(`${shift.startDate}T00:00:00`);
   while (d.getDay() !== shift.weekday) d.setDate(d.getDate() + 1);
   return localDate(ymd(d), shift.startTime);
@@ -57,4 +68,4 @@ async function holdSlot(slots, slot, apptId) {
   return n > 0;
 }
 
-module.exports = { REJECT, firstOccurrence, checkShiftRules, refundPercent, refundAmount, APPT_FSM, canTransition, TERMINAL, holdSlot };
+module.exports = { REJECT, validWeekday, validTime, validDate, firstOccurrence, checkShiftRules, refundPercent, refundAmount, APPT_FSM, canTransition, TERMINAL, holdSlot };

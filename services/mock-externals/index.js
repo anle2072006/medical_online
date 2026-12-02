@@ -83,10 +83,14 @@ app.post('/vnpay/complete/:txn', wrap(async (req, res) => {
   t.status = status;
   res.json({ ok: true });
 }));
+const refundsDone = new Map(); // idempotencyKey -> ket qua: cong that cung khong hoan hai lan cho cung mot khoa
 app.post('/vnpay/refund', (req, res) => {
-  const { txnRef, amount } = req.body;
+  const { txnRef, amount, idempotencyKey } = req.body;
   if (!txns.has(txnRef)) return res.status(404).json({ error: 'TXN_NOT_FOUND' });
-  res.json({ status: 'REFUNDED', refundRef: `RF-${txnRef}`, amount });
+  if (idempotencyKey && refundsDone.has(idempotencyKey)) return res.json({ ...refundsDone.get(idempotencyKey), duplicate: true });
+  const out = { status: 'REFUNDED', refundRef: `RF-${txnRef}`, amount };
+  if (idempotencyKey) refundsDone.set(idempotencyKey, out);
+  res.json(out);
 });
 
 C.finish(app, 'mock-externals', 4000);

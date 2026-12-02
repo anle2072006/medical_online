@@ -1,5 +1,7 @@
 'use strict';
 // Notification (notify_db, MongoDB): nghe moi su kien, tao thong bao trong ung dung + gui email (co retry), nhac lich 24h va 1h.
+const crypto = require('node:crypto');
+const { AsyncLocalStorage } = require('node:async_hooks');
 const C = require('../../common');
 const { uid, nowIso, sleep, localDate, wrap, auth, log } = C;
 
@@ -33,10 +35,16 @@ async function sendEmail(n) { // retry toi da 3 lan roi danh dau FAILED
   }
   await notifications.set({ id: n.id }, { status: 'FAILED' });
 }
-async function push(userId, type, title, body, { inApp = true } = {}) {
+// Idempotency: id thong bao suy ra tu (id su kien, nguoi nhan, loai) nen su kien giao lai (hoac handler loi giua chung roi thu lai)
+// khong tao thong bao va khong gui email lan hai. Chi gui lai email neu thong bao cu con PENDING (service chet truoc khi gui).
+const eventCtx = new AsyncLocalStorage();
+const noteId = (userId, type) => { const ev = eventCtx.getStore(); return ev ? crypto.createHash('sha256').update(`${ev}:${userId}:${type}`).digest('hex').slice(0, 32) : uid(); };
+// `storedBody`: noi dung luu trong DB (vd che ma OTP); email van gui `body` day du.
+async function push(userId, type, title, body, { inApp = true, storedBody } = {}) {
   if (!userId) return;
-  const id = uid(); 
-  await notifications.insert({ id, user_id: userId, event_type: type, title, body, channel: 'email', status: 'PENDING', retry_count: 0, read: false, inapp: inApp, created_at: nowIso()});
+  const id = noteId(userId, type);
+  const fresh = await notifications.insertIgnore({ id, user_id: userId, event_type: type, title, body: storedBody ?? body, channel: 'email', status: 'PENDING', retry_count: 0, read: false, inapp: inApp, created_at: nowIso() });
+  if (!fresh) { const old = await notifications.get({ id }); if (!old || old.status !== 'PENDING') return; }
   sendEmail({ id, user_id: userId, title, body }).catch(() => {});
 }
 const when = (d) => `${d.start} ngày ${d.date.split('-').reverse().join('/')}`;
@@ -50,12 +58,12 @@ async function main() {
   users = db.col('users'); notifications = db.col('notifications'); reminders = db.col('reminders');
   const bus = await C.connectBus('notify', db);
   const app = C.createApp('notify');
-  const on = (t, fn) => bus.on(t, async (d) => fn(d));
+  const on = (t, fn) => bus.on(t, (d, msg) => eventCtx.run(msg && msg.id, () => fn(d)));
 
   on('user.registered', async (d) => { await users.upsert({ id: d.userId }, { email: d.email, full_name: d.fullName }); if (d.role === 'patient') await push(d.userId, 'user.registered', 'Chào mừng đến SINA Clinic', 'Tài khoản của bạn đã sẵn sàng. Hãy tìm bác sĩ và đặt lịch khám đầu tiên.'); });
   on('user.otp_issued', async (d) => { // OTP xac minh email: khong co trong thong bao trong ung dung, chi gui email
     await users.upsert({ id: d.userId }, { email: d.email, full_name: d.fullName });
-    await push(d.userId, 'user.otp', 'Mã xác minh email SINA Clinic', `Mã OTP của bạn là ${d.otp}. Mã có hiệu lực 10 phút. Tuyệt đối không chia sẻ mã này cho bất kỳ ai.`, { inApp: false });
+    await push(d.userId, 'user.otp', 'Mã xác minh email SINA Clinic', `Mã OTP của bạn là ${d.otp}. Mã có hiệu lực 10 phút. Tuyệt đối không chia sẻ mã này cho bất kỳ ai.`, { inApp: false, storedBody: 'Mã OTP đã được gửi tới email của bạn (nội dung mã không được lưu lại).' });
   });
   on('doctor.registered', (d) => push(d.doctorId, 'doctor.registered', 'Đang xác thực giấy phép', 'Hồ sơ của bạn đang được xác thực. Bạn sẽ nhận thông báo ngay khi có kết quả.'));
   on('doctor.verified', (d) => push(d.doctorId, 'doctor.verified', 'Hồ sơ đã được xác thực', 'Bạn có thể đăng ký ca làm việc để bệnh nhân bắt đầu đặt lịch.'));
@@ -83,7 +91,7 @@ async function main() {
     }
   });
   on('payment.completed', (d) => push(d.patientId, 'payment.completed', 'Biên lai thanh toán', `Chúng tôi đã nhận ${money(d.amount)} cho lịch khám của bạn qua VNPay. Mã giao dịch: ${d.txnRef}. Lịch khám sẽ được xác nhận ngay sau đó.`));
-  on('payment.otp_issued', (d) => push(d.patientId, 'payment.otp', 'Mã OTP thanh toán VNPay', `Mã OTP của bạn là ${d.otp}. Mã có hiệu lực 5 phút và dùng để xác nhận thanh toán ${money(d.amount)} cho lịch khám. Tuyệt đối không chia sẻ mã này cho bất kỳ ai.`, { inApp: false }));
+  on('payment.otp_issued', (d) => push(d.patientId, 'payment.otp', 'Mã OTP thanh toán VNPay', `Mã OTP của bạn là ${d.otp}. Mã có hiệu lực 5 phút và dùng để xác nhận thanh toán ${money(d.amount)} cho lịch khám. Tuyệt đối không chia sẻ mã này cho bất kỳ ai.`, { inApp: false, storedBody: 'Mã OTP thanh toán đã được gửi tới email của bạn (nội dung mã không được lưu lại).' }));
   on('payment.failed', (d) => push(d.patientId, 'payment.failed', 'Thanh toán chưa thành công', 'Bạn có thể thử thanh toán lại trong thời gian giữ chỗ.'));
   on('appointment.failed', (d) => push(d.patientId, 'appointment.failed', 'Giữ chỗ đã hết hạn', 'Khung giờ đã được trả lại. Hãy đặt lại nếu bạn vẫn muốn khám.'));
   on('refund.completed', (d) => d.amount > 0 && push(d.patientId, 'refund.completed', 'Đã hoàn tiền', `Hoàn ${money(d.amount)} (${d.percent}%) về phương thức thanh toán của bạn.`));

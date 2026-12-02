@@ -25,13 +25,13 @@ x-svc: &svc
 services:
   rabbitmq:
     image: rabbitmq:3.13-management
-    ports: ["15673:15672"]   # giao dien quan tri RabbitMQ: http://localhost:15673 (guest / guest)
+    ports: ["127.0.0.1:15673:15672"]   # giao dien quan tri RabbitMQ: http://localhost:15673 (guest / guest); chi mo cho chinh may nay
     healthcheck: { test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"], interval: 10s, timeout: 10s, retries: 12 }
 
   mongo:
     image: mongo:7
     volumes: ["mongo-data:/data/db"]
-    ports: ["27030:27017"]  
+    ports: ["127.0.0.1:27030:27017"]   # MongoDB chua co mat khau: chi mo cho chinh may nay
     healthcheck: { test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping').ok"], interval: 10s, timeout: 10s, retries: 12 }
 
   mock-externals: { <<: *svc, command: ["node", "services/mock-externals/index.js"], environment: { <<: *env, VNPAY_REQUIRE_OTP: "${VNPAY_REQUIRE_OTP:-true}" }, healthcheck: { test: ["CMD", "node", "-e", "fetch('http://localhost:4000/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"], interval: 10s, timeout: 5s, retries: 12, start_period: 10s } }

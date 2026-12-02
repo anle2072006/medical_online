@@ -121,8 +121,7 @@ async function main() {
   app.post('/shifts', auth('doctor'), wrap(async (req, res) => {
     const b = req.body || {};
     b.weekday = Number(b.weekday); b.slotMinutes = Number(b.slotMinutes); b.fee = Number(b.fee);
-    if (!(b.weekday >= 0 && b.weekday <= 6) || !/^\d\d:\d\d$/.test(b.startTime || '') || !/^\d\d:\d\d$/.test(b.endTime || '') || !SLOT_OPTIONS.includes(b.slotMinutes) || !/^\d{4}-\d\d-\d\d$/.test(b.startDate || '') || !Number.isFinite(b.fee) || b.fee <= 0 || b.fee > 10000000)
-      throw new HttpError(400, 'INVALID_SHIFT', 'Thông tin ca chưa hợp lệ.');
+    if (!R.validWeekday(b.weekday) || !R.validTime(b.startTime) || !R.validTime(b.endTime) || !SLOT_OPTIONS.includes(b.slotMinutes) || !R.validDate(b.startDate) || !Number.isFinite(b.fee) || b.fee <= 0 || b.fee > 10000000)      throw new HttpError(400, 'INVALID_SHIFT', 'Thông tin ca chưa hợp lệ.');
     const id = uid();
     await shifts.insert({ id, doctor_id: req.user.id, weekday: b.weekday, start_time: b.startTime, end_time: b.endTime, slot_minutes: b.slotMinutes, fee: b.fee, start_date: b.startDate, status: 'SUBMITTED', reject_code: null, created_at: nowIso() });
     const code = await checkShiftRules(req.user.id, b);

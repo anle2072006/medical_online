@@ -69,7 +69,7 @@ app.all('/api/:service/*', (req, res, next) => {
   if (!base) return res.status(404).json({ error: 'UNKNOWN_SERVICE' });
   const rest = req.originalUrl.replace(`/api/${req.params.service}`, '');
   let decoded; try { decoded = decodeURIComponent(rest.split('?')[0]).replace(/\/+/g, '/'); } catch { return res.status(400).json({ error: 'BAD_PATH' }); }
-  if (BLOCKED.test(decoded)) return res.status(404).json({ error: 'NOT_FOUND' }); // khong lo ra ngoai // khong lo ra ngoai
+  if (BLOCKED.test(decoded)) return res.status(404).json({ error: 'NOT_FOUND' }); // khong lo ra ngoai 
   const isPublic = PUBLIC.some(([m, p]) => m === req.method && req.path === p);
   if (isPublic) return forward(req, res, base, rest);
   auth()(req, res, () => forward(req, res, base, rest)); // kiem tra JWT o gateway, moi service kiem tra lai

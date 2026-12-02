@@ -135,7 +135,7 @@ async function connectBus(service, db) {
       log(service, '->', msg.type); resolve();
     });
   });
-  const outbox = db ? createOutbox({ col: db.col('outbox'), send: sendMsg, log: (m) => log(service, m) }) : null;
+  const outbox = db ? createOutbox({ col: db.col('outbox'), send: sendMsg, log: (m) => log(service, m), scrub: (m) => (m.data && m.data.otp ? { ...m, data: { ...m.data, otp: '[da xoa sau khi gui]' } } : m) }) : null;
   if (outbox) { // khoi dong: gui lai su kien con ton (neu service chet truoc do), sau do quet dinh ky
     outbox.flush().catch(() => {});
     setInterval(() => outbox.flush().catch(() => {}), 3000).unref();

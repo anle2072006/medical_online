@@ -159,3 +159,33 @@ test('outbox: da gui roi thi khong gui lai', async () => {
   await ob.add(ev('a')); await settle(); await ob.flush(); await ob.flush();
   assert.deepEqual(sent, ['a']);
 });
+
+
+// ===== Dau vao ca lam (khong treo service, khong lot gio/ngay gia) =====
+const { validWeekday, validTime, validDate, firstOccurrence: firstOcc } = require('../common/rules');
+test('validWeekday: chi nhan so nguyen 0..6', () => {
+  for (const w of [0, 1, 6]) assert.equal(validWeekday(w), true);
+  for (const w of [1.5, -1, 7, NaN, '1', null, undefined]) assert.equal(validWeekday(w), false);
+});
+test('validTime: 08:75 va 09:99 bi tu choi, 00:00 den 23:59 hop le', () => {
+  for (const t of ['08:00', '23:59', '00:00', '07:30']) assert.equal(validTime(t), true);
+  for (const t of ['08:75', '09:99', '24:00', '8:00', '', null, 123]) assert.equal(validTime(t), false);
+});
+test('validDate: ngay khong co that bi tu choi', () => {
+  assert.equal(validDate('2026-12-31'), true);
+  for (const d of ['2026-02-31', '2026-13-01', '2026-00-10', '2026-12-32', 'abc', '', null]) assert.equal(validDate(d), false);
+});
+test('firstOccurrence: weekday 1.5 nem loi ngay lap tuc thay vi lap vo han', () => {
+  assert.throws(() => firstOcc({ startDate: '2026-12-05', weekday: 1.5, startTime: '08:00' }), RangeError);
+  assert.throws(() => firstOcc({ startDate: '2026-02-31', weekday: 1, startTime: '08:00' }), RangeError);
+});
+
+// ===== Outbox khong de lai OTP sau khi gui =====
+test('outbox: scrub xoa OTP trong ban ghi sau khi da gui', async () => {
+  const col = fakeOutbox(); const sent = [];
+  const ob = createOutbox({ col, send: async (m) => { sent.push(m.data.otp); }, scrub: (m) => (m.data.otp ? { ...m, data: { ...m.data, otp: '[da xoa]' } } : m) });
+  await ob.add({ id: 'x', type: 'user.otp_issued', data: { otp: '123456' } }); await settle();
+  assert.deepEqual(sent, ['123456']);              // email van nhan duoc ma that
+  assert.equal(col.rows[0].msg.data.otp, '[da xoa]'); // nhung outbox khong con giu ma
+  assert.equal(col.rows[0].sent, true);
+});
