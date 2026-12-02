@@ -32,7 +32,7 @@ node scripts/seed.js             # (tùy chọn) nạp 6 bác sĩ + 3 bệnh nh�
 |---|---|
 | http://localhost:8080 | Giao diện và API Gateway. Kiểm tra sức khỏe: `/api/health` (7 mục phải là `up`). Tài liệu API: `/docs` |
 | http://localhost:15673 | Giao diện quản trị RabbitMQ (guest / guest) |
-| mongodb://127.0.0.1:27030 | MongoDB (mỗi service một database `<service>_db`) |
+| mongodb://127.0.0.1:27030 | MongoDB (mỗi service một database `<service>_db`), cổng chỉ bind vào 127.0.0.1 |       
 
 Chỉ cổng 8080 là bắt buộc phải mở. Các service nội bộ (3001 đến 3006, 4000) không mở ra ngoài mạng Docker.
 
@@ -51,7 +51,7 @@ npm run dev          # chạy 8 tiến trình, mở http://localhost:8080
 
 | Lệnh | Cần hệ thống chạy? | Nội dung |
 |---|---|---|
-| `npm run test:unit` | Không | 42 kiểm thử đơn vị (`node:test`): 5 luật duyệt ca, tỷ lệ hoàn tiền, bảng chuyển trạng thái FSM, optimistic locking với 20 yêu cầu đồng thời, transactional outbox, refresh token |
+| `npm run test:unit` | Không | 47 kiểm thử đơn vị (`node:test`): 5 luật duyệt ca, tỷ lệ hoàn tiền, bảng chuyển trạng thái FSM, optimistic locking với 20 yêu cầu đồng thời, transactional outbox, refresh token, kiểm tra đầu vào ca làm sau refresh token |
 | `npm test` | Có | 75 kiểm tra end-to-end qua gateway: đặt lịch, thanh toán OTP, Saga hoàn tiền, FHIR, xác minh email, refresh token (mục 11b), giới hạn dữ liệu nhập, giới hạn tần suất |
 | `npm run test:concurrency` | Có | 20 bệnh nhân cùng đặt một slot: đúng 1 thành công, 19 nhận `SLOT_TAKEN` (mất khoảng 2 phút vì gateway giới hạn 20 lần đăng ký/phút) |
 | `npm run dlq:replay` | Có | Phát lại sự kiện trong dead-letter queue (`--dry-run` để chỉ xem, `--service=billing` để chọn service) |
@@ -132,13 +132,14 @@ Biến môi trường chính: `JWT_SECRET`, `INTERNAL_KEY`, `WEBHOOK_SECRET`, `D
 - **Khóa bí mật**: ở chế độ production (Docker) bắt buộc đặt `JWT_SECRET`, `INTERNAL_KEY`, `WEBHOOK_SECRET` dài ít nhất 16 ký tự, không dùng giá trị mặc định; thiếu thì service từ chối chạy.
 - **Giới hạn dữ liệu nhập**: body tối đa 100KB (413 `PAYLOAD_TOO_LARGE`), chuỗi có độ dài tối đa (400 `INVALID_FIELD`), email hợp lệ (400 `INVALID_EMAIL`), chặn NoSQL injection bằng kiểm tra kiểu chuỗi.
 - **Container** chạy bằng user `node` (không root), cài bằng `npm ci`.
-- Mật khẩu băm bcrypt; OTP chỉ lưu dạng HMAC; webhook thanh toán có chữ ký HMAC và idempotency.
+- Mật khẩu băm bcrypt; OTP chỉ lưu dạng HMAC ở identity. Mã gốc đi qua sự kiện tới notify để gửi email rồi bị xóa khỏi outbox ngay khi gửi xong và không được lưu trong thông báo (vẫn tồn tại ngắn trong RabbitMQ và, ở chế độ giả lập email, trong log). Webhook thanh toán có chữ ký HMAC và idempotency (khóa chỉ tính là đã xong khi xử lý thành công); hoàn tiền dùng khóa idempotency cố định theo hóa đơn.
 - Bác sĩ chỉ xem hồ sơ bệnh nhân có lịch hẹn với mình, mọi lần xem đều ghi nhật ký mà bệnh nhân đọc được.
 
 ## Hạn chế đã biết
 
 - **Outbox chưa cùng giao dịch với dữ liệu nghiệp vụ**: sự kiện được ghi vào collection `outbox` *sau* khi ghi dữ liệu, không trong cùng một giao dịch, vì MongoDB đơn lẻ không có giao dịch nhiều document (cần replica set). Rủi ro chỉ còn khi service chết đúng giữa hai lần ghi liên tiếp.
 - Sự kiện được giao **ít nhất một lần** (có thể trùng); các consumer xử lý idempotent (`insertIgnore`, `claim`). Chạy nhiều bản của cùng một service có thể gửi trùng outbox, vẫn an toàn vì consumer idempotent.
+- Chưa xử lý trong đợt này: quên/đổi mật khẩu, sửa hồ sơ, hủy kỳ nghỉ, hạn dùng đơn thuốc, `trust proxy` khi đặt sau reverse proxy, HTTPS và security headers, giới hạn số slot một bệnh nhân giữ cùng lúc, `license_no` duy nhất, bcrypt bản bất đồng bộ.
 - MongoDB chưa bật xác thực (các service dùng chung một máy chủ, tách bằng database riêng); cổng 27030 chỉ nên mở trên máy chạy đồ án.
 - Cổng thanh toán, xác thực giấy phép, Jitsi công cộng (`meet.jit.si`) đều là giả lập hoặc dịch vụ thử nghiệm.
 - Giao diện chưa rà soát đầy đủ trên điện thoại; danh sách lịch hẹn trên giao diện hiển thị tối đa 100 mục gần nhất (API có phân trang `?page=&limit=`).
