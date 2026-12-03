@@ -189,3 +189,41 @@ test('outbox: scrub xoa OTP trong ban ghi sau khi da gui', async () => {
   assert.equal(col.rows[0].msg.data.otp, '[da xoa]'); // nhung outbox khong con giu ma
   assert.equal(col.rows[0].sent, true);
 });
+
+// ---------- Metrics Prometheus (giam sat) ----------
+const M = require('../common/metrics');
+const metricsApp = () => { // app Express gia: chi ghi lai handler/middleware da dang ky
+  const routes = {}; const mws = [];
+  return { routes, mws, get: (p, fn) => { routes[p] = fn; }, use: (fn) => mws.push(fn) };
+};
+const fakeRes = () => { const r = { code: 200, headers: {}, body: null, handlers: {} }; r.set = (k, v) => { r.headers[k] = v; return r; }; r.status = (c) => { r.code = c; return r; }; r.json = (b) => { r.body = b; return r; }; r.send = (b) => { r.body = b; return r; }; r.on = (e, fn) => { r.handlers[e] = fn; }; r.statusCode = 200; return r; };
+
+test('metrics: dem va histogram duoc xuat dung dinh dang Prometheus', async () => {
+  M.setService('demo');
+  M.inc('ut_total', { type: 'a"b' }, 2, 'thu'); M.inc('ut_total', { type: 'a"b' });
+  M.observe('ut_seconds', { route: '/x' }, 0.03); M.observe('ut_seconds', { route: '/x' }, 2);
+  M.gauge('ut_gauge', 'thu gauge', async () => 7);
+  const t = await M.render();
+  assert.match(t, /# TYPE ut_total counter/);
+  assert.match(t, /ut_total\{service="demo",type="a\\"b"\} 3/);            // gop dung, thoat dau nhay kep
+  assert.match(t, /ut_seconds_bucket\{service="demo",route="\/x",le="0\.05"\} 1/);   // 0.03 nam trong bucket 0.05
+  assert.match(t, /ut_seconds_bucket\{service="demo",route="\/x",le="2\.5"\} 2/);    // tich luy
+  assert.match(t, /ut_seconds_bucket\{service="demo",route="\/x",le="\+Inf"\} 2/);
+  assert.match(t, /ut_seconds_count\{service="demo",route="\/x"\} 2/);
+  assert.match(t, /ut_gauge\{service="demo"\} 7/);
+  assert.match(t, /process_resident_memory_bytes\{service="demo"\} \d+/);
+});
+
+test('metrics: /metrics an khi yeu cau di qua proxy (x-forwarded-for); middleware dem theo route va ma trang thai', async () => {
+  const app = metricsApp(); M.instrument(app, 'demo2');
+  const a = fakeRes(); await app.routes['/metrics']({ headers: {} }, a);
+  assert.equal(a.code, 200); assert.match(a.headers['Content-Type'], /text\/plain/);
+  const b = fakeRes(); await app.routes['/metrics']({ headers: { 'x-forwarded-for': '1.2.3.4' } }, b);
+  assert.equal(b.code, 404);                       // qua ngrok/cloudflared: khong lo metrics
+  const res = fakeRes(); res.statusCode = 429;
+  app.mws[0]({ path: '/api/x', method: 'GET', route: { path: '/api/:service/*' }, baseUrl: '' }, res, () => {});
+  res.handlers.finish();
+  const t = await M.render();
+  assert.match(t, /http_requests_total\{service="demo2",method="GET",route="\/api\/:service\/\*",status="429"\} 1/);
+  assert.match(t, /http_request_duration_seconds_count\{service="demo2",method="GET",route="\/api\/:service\/\*"\} 1/);
+});

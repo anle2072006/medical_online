@@ -26,6 +26,7 @@ services:
   rabbitmq:
     image: rabbitmq:3.13-management
     ports: ["127.0.0.1:15673:15672"]   # giao dien quan tri RabbitMQ: http://localhost:15673 (guest / guest); chi mo cho chinh may nay
+    volumes: ["./monitoring/rabbitmq_enabled_plugins:/etc/rabbitmq/enabled_plugins:ro"]   # bat plugin rabbitmq_prometheus (cong 15692, chi trong mang Docker)
     healthcheck: { test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"], interval: 10s, timeout: 10s, retries: 12 }
 
   mongo:
@@ -60,7 +61,7 @@ services:
     <<: *svc
     command: ["node", "services/gateway/index.js"]
     ports: ["8080:8080"]
-    environment: { <<: *env, ALLOW_MOCK_ADMIN: "${ALLOW_MOCK_ADMIN:-false}" }   # true chi khi demo/kiem thu: cho phep thu hoi giay phep gia lap
+    environment: { <<: *env, ALLOW_MOCK_ADMIN: "${ALLOW_MOCK_ADMIN:-false}", TRUST_PROXY: "${TRUST_PROXY:-}" }   # ALLOW_MOCK_ADMIN=true chi khi demo/kiem thu; TRUST_PROXY=1 khi di qua ngrok/cloudflared
     depends_on:
       rabbitmq: { condition: service_healthy }
       mongo: { condition: service_healthy }
@@ -73,4 +74,43 @@ services:
       mock-externals: { condition: service_healthy }
     healthcheck: { test: ["CMD", "node", "-e", "fetch('http://localhost:8080/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"], interval: 10s, timeout: 5s, retries: 12, start_period: 10s }
 
-volumes: { mongo-data: {} }
+  # ---------- Giam sat: Prometheus (http://localhost:9090) va Grafana (http://localhost:3000, mac dinh admin / admin) ----------
+  prometheus:
+    image: prom/prometheus:v2.53.0
+    restart: unless-stopped
+    volumes: ["./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro", "prometheus-data:/prometheus"]
+    ports: ["127.0.0.1:9090:9090"]
+    depends_on: { gateway: { condition: service_healthy } }
+  grafana:
+    image: grafana/grafana:11.1.0
+    restart: unless-stopped
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-admin}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /var/lib/grafana/dashboards/sina-clinic.json
+    volumes:
+      - ./monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./monitoring/grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - grafana-data:/var/lib/grafana
+    ports: ["127.0.0.1:3000:3000"]
+    depends_on: [prometheus]
+
+  # ---------- Truy cap tu Internet (chi chay khi chon profile "public"; xem README) ----------
+  # Cach 1, ngrok (can NGROK_AUTHTOKEN trong .env):  TRUST_PROXY=1 docker compose --profile public up -d ngrok gateway   roi mo http://localhost:4040 de xem dia chi cong khai
+  ngrok:
+    image: ngrok/ngrok:latest
+    profiles: ["public"]
+    restart: unless-stopped
+    command: ["http", "gateway:8080"]
+    environment: { NGROK_AUTHTOKEN: "${NGROK_AUTHTOKEN:-}" }
+    ports: ["127.0.0.1:4040:4040"]
+    depends_on: { gateway: { condition: service_healthy } }
+  # Cach 2, Cloudflare Tunnel (khong can tai khoan):  TRUST_PROXY=1 docker compose --profile public up -d cloudflared gateway   roi: docker compose logs cloudflared | grep trycloudflare
+  cloudflared:
+    image: cloudflare/cloudflared:latest
+    profiles: ["public"]
+    restart: unless-stopped
+    command: ["tunnel", "--no-autoupdate", "--url", "http://gateway:8080"]
+    depends_on: { gateway: { condition: service_healthy } }
+
+volumes: { mongo-data: {}, prometheus-data: {}, grafana-data: {} }

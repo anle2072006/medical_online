@@ -32,7 +32,9 @@ node scripts/seed.js             # (tùy chọn) nạp 6 bác sĩ + 3 bệnh nh�
 |---|---|
 | http://localhost:8080 | Giao diện và API Gateway. Kiểm tra sức khỏe: `/api/health` (7 mục phải là `up`). Tài liệu API: `/docs` |
 | http://localhost:15673 | Giao diện quản trị RabbitMQ (guest / guest) |
-| mongodb://127.0.0.1:27030 | MongoDB (mỗi service một database `<service>_db`), cổng chỉ bind vào 127.0.0.1 |       
+| mongodb://127.0.0.1:27030 | MongoDB (mỗi service một database `<service>_db`); cổng chỉ bind vào 127.0.0.1 |
+| http://localhost:9090 | Prometheus |
+| http://localhost:3000 | Grafana (admin / admin) |   
 
 Chỉ cổng 8080 là bắt buộc phải mở. Các service nội bộ (3001 đến 3006, 4000) không mở ra ngoài mạng Docker.
 
@@ -86,6 +88,18 @@ Mặc định email chỉ được **ghi log** (giả lập) để chạy đư�
 ## Gửi sự kiện tin cậy (outbox)
 
 Mỗi service ghi sự kiện vào collection `outbox` của database mình trước, rồi một relay gửi lên RabbitMQ và chỉ đánh dấu `sent: true` khi broker xác nhận; lỗi thì gửi lại (quét mỗi 3 giây, dọn bản ghi đã gửi cũ hơn 1 ngày). Nhờ vậy sự kiện không mất khi RabbitMQ tạm lỗi hoặc service chết sau khi ghi. Giới hạn của cách làm này nằm ở mục Hạn chế bên dưới.
+
+## Giám sát (Prometheus và Grafana)
+
+Mỗi service mở `GET /metrics` (định dạng Prometheus) trong mạng Docker: số yêu cầu theo route và mã trạng thái, độ trễ (histogram), số sự kiện gửi/nhận/thử lại/vào dead-letter, số sự kiện outbox chưa gửi, bộ nhớ, CPU, độ trễ vòng lặp sự kiện. Prometheus (`http://localhost:9090`) quét mỗi 15 giây, cả RabbitMQ (plugin `rabbitmq_prometheus`). Grafana (`http://localhost:3000`, tài khoản `admin`, mật khẩu `GRAFANA_ADMIN_PASSWORD`, mặc định `admin`) tự nạp dashboard **SINA Clinic - Giám sát hệ thống** (15 biểu đồ). Muốn có số liệu để xem, chạy `node scripts/seed.js` hoặc `npm test` rồi mở dashboard. Endpoint `/metrics` tự trả 404 khi yêu cầu đi qua ngrok/cloudflared (có `x-forwarded-for`), nên không lộ ra Internet.
+
+## Truy cập từ Internet (ngrok hoặc Cloudflare Tunnel)
+
+Cách 1, ngrok: lấy token miễn phí ở https://dashboard.ngrok.com/get-started/your-authtoken, điền `NGROK_AUTHTOKEN=` vào `.env`, rồi chạy `TRUST_PROXY=1 docker compose --profile public up -d ngrok gateway`. Mở `http://localhost:4040` để xem địa chỉ công khai `https://....ngrok-free.app`.
+
+Cách 2, Cloudflare Tunnel (không cần tài khoản): `TRUST_PROXY=1 docker compose --profile public up -d cloudflared gateway`, rồi `docker compose logs cloudflared | grep trycloudflare` để lấy địa chỉ.
+
+`TRUST_PROXY=1` giúp giới hạn tần suất tính theo IP thật của người dùng thay vì chung một IP của tunnel. Chỉ bật khi đi qua tunnel; nếu mở cổng 8080 trực tiếp thì để trống.
 
 ## Thử nhanh (demo)
 

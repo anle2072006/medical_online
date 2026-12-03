@@ -21,6 +21,10 @@ if (process.env.NODE_ENV !== 'production') EXT_OK.push(/^\/vnpay\/_test\/otp\/[\
 if (process.env.ALLOW_MOCK_ADMIN === 'true') EXT_OK.push(/^\/verify\/revoke\/[\w-]+$/);
 
 const app = C.express();
+C.metrics.instrument(app, 'gateway'); // /metrics cho Prometheus (chan neu di qua tunnel) + do moi yeu cau
+// Dat sau reverse proxy/tunnel (ngrok, cloudflared): TRUST_PROXY=1 de req.ip la IP that cua nguoi dung (neu khong, moi nguoi dung chung mot IP va bi gioi han tan suat chung).
+// Mac dinh tat vi neu mo cong 8080 truc tiep thi client co the gia mao x-forwarded-for.
+if (process.env.TRUST_PROXY) app.set('trust proxy', /^\d+$/.test(process.env.TRUST_PROXY) ? Number(process.env.TRUST_PROXY) : process.env.TRUST_PROXY === 'true');
 app.use((req, res, next) => { // gioi han 300 yeu cau moi phut moi dia chi
   const k = req.ip; const now = Date.now(); const h = (hits.get(k) || []).filter((t) => now - t < 60000);
   h.push(now); hits.set(k, h);

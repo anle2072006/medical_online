@@ -6,6 +6,7 @@ const jwt = require('jsonwebtoken');
 const amqp = require('amqplib');
 const { MongoClient } = require('mongodb');
 const { createOutbox } = require('./outbox');
+const M = require('./metrics');
 
 const env = process.env;
 const CONFIG = {
@@ -132,7 +133,7 @@ async function connectBus(service, db) {
   const sendMsg = (msg) => new Promise((resolve, reject) => {
     pubCh.publish('clinic.events', msg.type, Buffer.from(JSON.stringify(msg)), { persistent: true, contentType: 'application/json', messageId: msg.id }, (err) => {
       if (err) return reject(err);
-      log(service, '->', msg.type); resolve();
+      log(service, '->', msg.type); M.inc('events_published_total', { type: msg.type }, 1, 'So su kien da gui len RabbitMQ (broker da xac nhan)'); resolve();
     });
   });
   const outbox = db ? createOutbox({ col: db.col('outbox'), send: sendMsg, log: (m) => log(service, m), scrub: (m) => (m.data && m.data.otp ? { ...m, data: { ...m.data, otp: '[da xoa sau khi gui]' } } : m) }) : null;
@@ -141,6 +142,8 @@ async function connectBus(service, db) {
     setInterval(() => outbox.flush().catch(() => {}), 3000).unref();
     setInterval(() => outbox.cleanup().catch(() => {}), 36e5).unref();
   }
+  M.setService(service);
+  if (db) M.gauge('outbox_pending', 'So su kien trong outbox chua gui duoc', () => db.col('outbox').count({ sent: false }));
   const bus = {
     publish(type, data) {
       const msg = { id: uid(), type, at: nowIso(), data };
@@ -162,10 +165,11 @@ async function connectBus(service, db) {
         const fn = handlers[msg.type] || handlers['*'];
         if (!fn) return ch.ack(m);
         for (let attempt = 1; ; attempt++) {
-          try { await fn(msg.data, msg); ch.ack(m); log(service, '<-', msg.type); return; }
+          try { await fn(msg.data, msg); ch.ack(m); log(service, '<-', msg.type); M.inc('events_consumed_total', { type: msg.type, result: 'ok' }, 1, 'So su kien da nhan va xu ly'); return; }
           catch (e) {
             log(service, `loi xu ly ${msg.type} (lan ${attempt}):`, e.message);
-            if (attempt >= 3) { ch.nack(m, false, false); return; } // dua vao dead-letter queue
+            if (attempt >= 3) { M.inc('events_consumed_total', { type: msg.type, result: 'dead' }, 1); ch.nack(m, false, false); return; } // dua vao dead-letter queue
+            M.inc('events_consumed_total', { type: msg.type, result: 'retry' }, 1);
             await sleep(500 * attempt);
           }
         }
@@ -205,6 +209,7 @@ async function callJson(url, { method = 'GET', body, headers = {}, timeout = 500
 
 function createApp(service) {
   const app = express();
+  M.instrument(app, service); // /metrics cho Prometheus + do moi yeu cau HTTP
   app.use((req, res, next) => { // ghi request-id cua gateway vao log de truy vet qua nhieu service
     const rid = req.headers['x-request-id']; if (rid && req.method !== 'GET') log(service, `[${rid}] ${req.method} ${req.path}`);
     next();
@@ -225,4 +230,4 @@ function finish(app, service, port) {
   app.listen(port, () => log(service, `dang chay o cong ${port}`));
 }
 
-module.exports = { CONFIG, str, email, pageOf, pageHeaders, uid, nowIso, sleep, pad, ymd, addDays, toMin, fromMin, localDate, sign, HttpError, wrap, log, openDb, connectBus, signToken, auth, internalOnly, callJson, createApp, finish, express };
+module.exports = { CONFIG, str, email, pageOf, pageHeaders, uid, nowIso, sleep, pad, ymd, addDays, toMin, fromMin, localDate, sign, HttpError, wrap, log, openDb, connectBus, signToken, auth, internalOnly, callJson, createApp, finish, express, metrics: M };
