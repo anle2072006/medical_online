@@ -94,6 +94,7 @@ Quan hệ: doctors_cache 1-n shifts, leaves; shifts 1-n slots; slots 1-0..1 appo
 | leaves | doctor_id | string | Chỉ mục | Bác sĩ xin nghỉ |
 | leaves | from_date, to_date | string (YYYY-MM-DD) |  | Khoảng ngày nghỉ |
 | leaves | status | string |  | APPROVED, ACTIVE, ENDED |
+| leaves | created_at | string (ISO) |  | Thời điểm đăng ký nghỉ |
 | slots | id | string | PK, duy nhất | Mã slot |
 | slots | doctor_id | string | Duy nhất (doctor_id, date, start); chỉ mục (doctor_id, status, date) | Bác sĩ của slot; chỉ mục duy nhất chống sinh trùng |
 | slots | shift_id | string | Chỉ mục, FK shifts.id | Ca sinh ra slot |
@@ -153,11 +154,12 @@ Quan hệ: invoices 1-n payments (mỗi lần thử thanh toán một giao dịc
 | refunds | invoice_id | string | Chỉ mục, FK invoices.id | Hóa đơn được hoàn |
 | refunds | percent | int |  | Tỷ lệ hoàn 100, 50 hoặc 0 |
 | refunds | amount | int |  | Số tiền hoàn |
-| refunds | status | string |  | DONE |
-| refunds | refund_ref | string |  | Mã hoàn tiền do cổng trả về |
+| refunds | status | string |  | PENDING (đã ghi, chưa gọi xong cổng) rồi DONE; ghi trước khi gọi cổng nên gọi lại không hoàn hai lần |
+| refunds | refund_ref | string / null |  | Mã hoàn tiền do cổng trả về; null khi còn PENDING |
 | refunds | created_at | string (ISO) |  | Thời điểm hoàn |
-| processed_ipn | idempotency_key | string | Duy nhất | txnRef:status của webhook đã xử lý; trùng thì bỏ qua |
-| processed_ipn | at | string (ISO) |  | Thời điểm xử lý |
+| processed_ipn | idempotency_key | string | Duy nhất | txnRef:status của webhook đã nhận; trùng và đã xử lý xong thì bỏ qua |
+| processed_ipn | state | string |  | processing khi đang xử lý, done khi xong. Bản ghi processing quá 30 giây (lần trước chết giữa chừng) được xử lý lại; bản ghi cũ không có state coi như đã xong |
+| processed_ipn | at | string (ISO) |  | Thời điểm nhận hoặc xử lý xong gần nhất |
 | outbox | id | string | PK, duy nhất | Bằng id của sự kiện (msg.id), nên ghi trùng bị từ chối |
 | outbox | seq | long | Chỉ mục (sent, seq) | Số tăng dần trong tiến trình, giữ đúng thứ tự gửi |
 | outbox | sent | bool | Chỉ mục (sent, seq) | false = chưa được RabbitMQ xác nhận; true = đã gửi |
@@ -227,7 +229,7 @@ Hai database độc lập, vẽ chung một hình. Tele có sessions và outbox.
 | notifications | id | string | PK, duy nhất | Mã thông báo |
 | notifications | user_id | string | Chỉ mục (user_id, created_at giảm dần), FK users.id | Người nhận |
 | notifications | event_type | string |  | Loại sự kiện gốc |
-| notifications | title, body | string |  | Tiêu đề và nội dung |
+| notifications | title, body | string |  | Tiêu đề và nội dung. Với thư OTP, body chỉ lưu câu thông báo đã gửi mã, không lưu mã |
 | notifications | channel | string |  | email |
 | notifications | status | string |  | PENDING, SENT, FAILED, SKIPPED (người nhận chưa có email) |
 | notifications | retry_count | int |  | Số lần gửi email lại, tối đa 3 |
@@ -250,4 +252,4 @@ Hai database độc lập, vẽ chung một hình. Tele có sessions và outbox.
 ## Ghi chú
 
 - MongoDB chưa bật xác thực (B7 không thực hiện): các service dùng chung một máy chủ, tách bằng database riêng, chưa tách bằng quyền truy cập.
-- `outbox` được ghi sau bước ghi dữ liệu nghiệp vụ, chưa cùng một giao dịch (cần replica set); sự kiện có thể được gửi nhiều hơn một lần, consumer xử lý idempotent.
+- `outbox` được ghi sau bước ghi dữ liệu nghiệp vụ, chưa cùng một giao dịch (cần replica set); sự kiện có thể được gửi nhiều hơn một lần, consumer xử lý idempotent. Với sự kiện chứa OTP, relay thay `data.otp` trong `outbox.msg` bằng `[da xoa sau khi gui]` ngay khi broker xác nhận, nên mã không nằm lại trong database.

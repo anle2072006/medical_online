@@ -21,11 +21,12 @@ erDiagram
     string invoice_id FK
     int percent
     int amount
-    string status "DONE"
+    string status "PENDING DONE"
     string refund_ref
   }
   processed_ipn {
     string idempotency_key UK "txnRef:status"
+    string state "processing | done"
     string at
   }
   outbox {
