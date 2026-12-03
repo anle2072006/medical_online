@@ -21,6 +21,10 @@ if (process.env.NODE_ENV !== 'production') EXT_OK.push(/^\/vnpay\/_test\/otp\/[\
 if (process.env.ALLOW_MOCK_ADMIN === 'true') EXT_OK.push(/^\/verify\/revoke\/[\w-]+$/);
 
 const app = C.express();
+C.metrics.instrument(app, 'gateway'); // /metrics cho Prometheus (chan neu di qua tunnel) + do moi yeu cau
+// Dat sau reverse proxy/tunnel (ngrok, cloudflared): TRUST_PROXY=1 de req.ip la IP that cua nguoi dung (neu khong, moi nguoi dung chung mot IP va bi gioi han tan suat chung).
+// Mac dinh tat vi neu mo cong 8080 truc tiep thi client co the gia mao x-forwarded-for.
+if (process.env.TRUST_PROXY) app.set('trust proxy', /^\d+$/.test(process.env.TRUST_PROXY) ? Number(process.env.TRUST_PROXY) : process.env.TRUST_PROXY === 'true');
 app.use((req, res, next) => { // gioi han 300 yeu cau moi phut moi dia chi
   const k = req.ip; const now = Date.now(); const h = (hits.get(k) || []).filter((t) => now - t < 60000);
   h.push(now); hits.set(k, h);
@@ -69,7 +73,7 @@ app.all('/api/:service/*', (req, res, next) => {
   if (!base) return res.status(404).json({ error: 'UNKNOWN_SERVICE' });
   const rest = req.originalUrl.replace(`/api/${req.params.service}`, '');
   let decoded; try { decoded = decodeURIComponent(rest.split('?')[0]).replace(/\/+/g, '/'); } catch { return res.status(400).json({ error: 'BAD_PATH' }); }
-  if (BLOCKED.test(decoded)) return res.status(404).json({ error: 'NOT_FOUND' }); // khong lo ra ngoai // khong lo ra ngoai
+  if (BLOCKED.test(decoded)) return res.status(404).json({ error: 'NOT_FOUND' }); // khong lo ra ngoai 
   const isPublic = PUBLIC.some(([m, p]) => m === req.method && req.path === p);
   if (isPublic) return forward(req, res, base, rest);
   auth()(req, res, () => forward(req, res, base, rest)); // kiem tra JWT o gateway, moi service kiem tra lai

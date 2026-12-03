@@ -1,0 +1,30 @@
+# Prometheus keo metrics moi 15 giay tu moi service trong mang Docker (GET /metrics).
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+
+scrape_configs:
+  - job_name: sina-services
+    metrics_path: /metrics
+    static_configs:
+      - targets: ['gateway:8080']
+        labels: { service: gateway }
+      - targets: ['identity:3001']
+        labels: { service: identity }
+      - targets: ['scheduling:3002']
+        labels: { service: scheduling }
+      - targets: ['billing:3003']
+        labels: { service: billing }
+      - targets: ['records:3004']
+        labels: { service: records }
+      - targets: ['tele:3005']
+        labels: { service: tele }
+      - targets: ['notify:3006']
+        labels: { service: notify }
+      - targets: ['mock-externals:4000']
+        labels: { service: mock-externals }
+
+  - job_name: rabbitmq
+    metrics_path: /metrics
+    static_configs:
+      - targets: ['rabbitmq:15692']

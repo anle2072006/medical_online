@@ -45,7 +45,7 @@ async function main() {
       for (const s of await sessions.all({ status: 'SCHEDULED' })) {
         if (Date.now() - localDate(s.date, s.start) < CONFIG.absenceMinutes * 6e4) continue;
         if (!(await sessions.claim({ appointment_id: s.appointment_id, status: 'SCHEDULED' }, { $set: { status: 'MISSED' } }))) continue;
-        if (!s.doctor_joined_at) bus.publish('doctor.absent', { appointmentId: s.appointment_id, patientId: s.patient_id, doctorId: s.doctor_id });
+        if (!s.doctor_joined_at && s.patient_joined_at) bus.publish('doctor.absent', { appointmentId: s.appointment_id, patientId: s.patient_id, doctorId: s.doctor_id });
         else bus.publish('patient.no_show', { appointmentId: s.appointment_id, patientId: s.patient_id, doctorId: s.doctor_id });
         log('tele', `vang mat o lich ${s.appointment_id.slice(0, 8)}`);
       }

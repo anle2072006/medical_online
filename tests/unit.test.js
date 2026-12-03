@@ -159,3 +159,71 @@ test('outbox: da gui roi thi khong gui lai', async () => {
   await ob.add(ev('a')); await settle(); await ob.flush(); await ob.flush();
   assert.deepEqual(sent, ['a']);
 });
+
+
+// ===== Dau vao ca lam (khong treo service, khong lot gio/ngay gia) =====
+const { validWeekday, validTime, validDate, firstOccurrence: firstOcc } = require('../common/rules');
+test('validWeekday: chi nhan so nguyen 0..6', () => {
+  for (const w of [0, 1, 6]) assert.equal(validWeekday(w), true);
+  for (const w of [1.5, -1, 7, NaN, '1', null, undefined]) assert.equal(validWeekday(w), false);
+});
+test('validTime: 08:75 va 09:99 bi tu choi, 00:00 den 23:59 hop le', () => {
+  for (const t of ['08:00', '23:59', '00:00', '07:30']) assert.equal(validTime(t), true);
+  for (const t of ['08:75', '09:99', '24:00', '8:00', '', null, 123]) assert.equal(validTime(t), false);
+});
+test('validDate: ngay khong co that bi tu choi', () => {
+  assert.equal(validDate('2026-12-31'), true);
+  for (const d of ['2026-02-31', '2026-13-01', '2026-00-10', '2026-12-32', 'abc', '', null]) assert.equal(validDate(d), false);
+});
+test('firstOccurrence: weekday 1.5 nem loi ngay lap tuc thay vi lap vo han', () => {
+  assert.throws(() => firstOcc({ startDate: '2026-12-05', weekday: 1.5, startTime: '08:00' }), RangeError);
+  assert.throws(() => firstOcc({ startDate: '2026-02-31', weekday: 1, startTime: '08:00' }), RangeError);
+});
+
+// ===== Outbox khong de lai OTP sau khi gui =====
+test('outbox: scrub xoa OTP trong ban ghi sau khi da gui', async () => {
+  const col = fakeOutbox(); const sent = [];
+  const ob = createOutbox({ col, send: async (m) => { sent.push(m.data.otp); }, scrub: (m) => (m.data.otp ? { ...m, data: { ...m.data, otp: '[da xoa]' } } : m) });
+  await ob.add({ id: 'x', type: 'user.otp_issued', data: { otp: '123456' } }); await settle();
+  assert.deepEqual(sent, ['123456']);              // email van nhan duoc ma that
+  assert.equal(col.rows[0].msg.data.otp, '[da xoa]'); // nhung outbox khong con giu ma
+  assert.equal(col.rows[0].sent, true);
+});
+
+// ---------- Metrics Prometheus (giam sat) ----------
+const M = require('../common/metrics');
+const metricsApp = () => { // app Express gia: chi ghi lai handler/middleware da dang ky
+  const routes = {}; const mws = [];
+  return { routes, mws, get: (p, fn) => { routes[p] = fn; }, use: (fn) => mws.push(fn) };
+};
+const fakeRes = () => { const r = { code: 200, headers: {}, body: null, handlers: {} }; r.set = (k, v) => { r.headers[k] = v; return r; }; r.status = (c) => { r.code = c; return r; }; r.json = (b) => { r.body = b; return r; }; r.send = (b) => { r.body = b; return r; }; r.on = (e, fn) => { r.handlers[e] = fn; }; r.statusCode = 200; return r; };
+
+test('metrics: dem va histogram duoc xuat dung dinh dang Prometheus', async () => {
+  M.setService('demo');
+  M.inc('ut_total', { type: 'a"b' }, 2, 'thu'); M.inc('ut_total', { type: 'a"b' });
+  M.observe('ut_seconds', { route: '/x' }, 0.03); M.observe('ut_seconds', { route: '/x' }, 2);
+  M.gauge('ut_gauge', 'thu gauge', async () => 7);
+  const t = await M.render();
+  assert.match(t, /# TYPE ut_total counter/);
+  assert.match(t, /ut_total\{service="demo",type="a\\"b"\} 3/);            // gop dung, thoat dau nhay kep
+  assert.match(t, /ut_seconds_bucket\{service="demo",route="\/x",le="0\.05"\} 1/);   // 0.03 nam trong bucket 0.05
+  assert.match(t, /ut_seconds_bucket\{service="demo",route="\/x",le="2\.5"\} 2/);    // tich luy
+  assert.match(t, /ut_seconds_bucket\{service="demo",route="\/x",le="\+Inf"\} 2/);
+  assert.match(t, /ut_seconds_count\{service="demo",route="\/x"\} 2/);
+  assert.match(t, /ut_gauge\{service="demo"\} 7/);
+  assert.match(t, /process_resident_memory_bytes\{service="demo"\} \d+/);
+});
+
+test('metrics: /metrics an khi yeu cau di qua proxy (x-forwarded-for); middleware dem theo route va ma trang thai', async () => {
+  const app = metricsApp(); M.instrument(app, 'demo2');
+  const a = fakeRes(); await app.routes['/metrics']({ headers: {} }, a);
+  assert.equal(a.code, 200); assert.match(a.headers['Content-Type'], /text\/plain/);
+  const b = fakeRes(); await app.routes['/metrics']({ headers: { 'x-forwarded-for': '1.2.3.4' } }, b);
+  assert.equal(b.code, 404);                       // qua ngrok/cloudflared: khong lo metrics
+  const res = fakeRes(); res.statusCode = 429;
+  app.mws[0]({ path: '/api/x', method: 'GET', route: { path: '/api/:service/*' }, baseUrl: '' }, res, () => {});
+  res.handlers.finish();
+  const t = await M.render();
+  assert.match(t, /http_requests_total\{service="demo2",method="GET",route="\/api\/:service\/\*",status="429"\} 1/);
+  assert.match(t, /http_request_duration_seconds_count\{service="demo2",method="GET",route="\/api\/:service\/\*"\} 1/);
+});

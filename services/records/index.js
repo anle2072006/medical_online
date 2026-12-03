@@ -1,4 +1,5 @@
 'use strict';
+const crypto = require('node:crypto');
 const C = require('../../common');
 const { uid, nowIso, HttpError, wrap, auth, log } = C;
 
@@ -40,7 +41,7 @@ async function main() {
     if (!symptoms || !diagnosis) throw new HttpError(400, 'MISSING_FIELDS', 'Cần nhập triệu chứng và chẩn đoán.');
     C.str(symptoms, 'symptoms', { min: 1, max: 2000 }); C.str(diagnosis, 'diagnosis', { min: 1, max: 2000 }); if (notes != null) C.str(notes, 'notes', { max: 4000 });
     if (!Array.isArray(items) || items.length > 20) throw new HttpError(400, 'INVALID_FIELD', 'Đơn thuốc tối đa 20 loại thuốc.');
-    for (const it of items) { if (it == null || typeof it !== 'object') throw new HttpError(400, 'INVALID_FIELD', 'Dòng thuốc không hợp lệ.'); if (it.dosage != null) C.str(it.dosage, 'dosage', { max: 200 }); if (it.quantity != null && !(Number(it.quantity) >= 0 && Number(it.quantity) <= 999)) throw new HttpError(400, 'INVALID_FIELD', 'Số lượng thuốc phải từ 1 đến 999.'); }
+    for (const it of items) { if (it == null || typeof it !== 'object') throw new HttpError(400, 'INVALID_FIELD', 'Dòng thuốc không hợp lệ.'); if (it.dosage != null) C.str(it.dosage, 'dosage', { max: 200 }); if (it.quantity != null && !(Number.isInteger(Number(it.quantity)) && Number(it.quantity) >= 1 && Number(it.quantity) <= 999)) throw new HttpError(400, 'INVALID_FIELD', 'Số lượng thuốc phải từ 1 đến 999.'); }
     if (a.status !== 'in_progress') throw new HttpError(409, 'NOT_IN_PROGRESS', 'Chỉ ghi bệnh án khi buổi khám đang diễn ra (cả hai đã vào phòng).');
     const ids = [...new Set(items.map((i) => Number(i.drugId)))];
     const found = ids.length ? await drugs.all({ id: { $in: ids } }) : [];
@@ -53,11 +54,17 @@ async function main() {
     try {
       await records.insert({ id, appointment_id: a.appointment_id, patient_id: a.patient_id, doctor_id: a.doctor_id, symptoms, diagnosis, notes: notes || '', fhir, created_at: nowIso() });
       if (items.length) {
-        rx = { id: uid(), code: `RX-${Math.random().toString(36).slice(2, 8).toUpperCase()}`, record_id: id, appointment_id: a.appointment_id, patient_id: a.patient_id, doctor_id: a.doctor_id, status: 'ISSUED', created_at: nowIso(), collected_at: null,
+        rx = { id: uid(), code: `RX-${crypto.randomBytes(4).toString('hex').slice(0, 6).toUpperCase()}`, record_id: id, appointment_id: a.appointment_id, patient_id: a.patient_id, doctor_id: a.doctor_id, status: 'ISSUED', created_at: nowIso(), collected_at: null,
           items: items.map((it) => { const d = found.find((x) => x.id === Number(it.drugId)); return { drugId: d.id, drugName: d.name, dosage: it.dosage || '', quantity: Number(it.quantity) || 1 }; }) };
         await prescriptions.insert(rx);
       }
-    } catch (e) { await apptsCache.set({ appointment_id: a.appointment_id }, { status: 'in_progress' }); throw e; }
+    } catch (e) {
+      // Hoan tac day du: xoa benh an/don thuoc da ghi do dang do roi moi tra lich ve in_progress, neu khong lan thu lai se dinh trung khoa (appointment_id duy nhat)
+      await prescriptions.del({ record_id: id }).catch(() => {});
+      await records.del({ id }).catch(() => {});
+      await apptsCache.set({ appointment_id: a.appointment_id }, { status: 'in_progress' });
+      throw e;
+    }
     await audit(a.patient_id, req.user, 'WRITE_RECORD');
     bus.publish('consultation.completed', { appointmentId: a.appointment_id, patientId: a.patient_id, doctorId: a.doctor_id, recordId: id, hasPrescription: !!rx });
     if (rx) bus.publish('prescription.issued', { prescriptionId: rx.id, code: rx.code, appointmentId: a.appointment_id, patientId: a.patient_id, doctorId: a.doctor_id, items: rx.items.map((i) => `${i.drugName} x${i.quantity}`) });
