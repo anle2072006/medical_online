@@ -22,7 +22,7 @@ Ký hiệu: XONG = đã làm và đã kiểm tra bằng `node --check` hoặc un
 | B1 | XONG (code), CHUA CHAY | OTP email 6 số, 10 phút, giao diện nhập OTP |
 | B2 | XONG | `docs/api-catalog.js` sinh `docs/openapi/*.json`; Swagger UI tại `/docs` (cần Internet cho cdnjs) |
 | B3 | XONG (code), CHUA CHAY | Refresh token: access token 15 phút, refresh token 7 ngày, xoay vòng, phát hiện dùng lại, `/refresh`, `/logout`, giao diện tự gia hạn. Test e2e mục 11b |
-| B4 | XONG, 47 test đạt | `npm run test:unit`; logic tách sang `common/rules.js` |
+| B4 | XONG, 49 test đạt | `npm run test:unit`; logic tách sang `common/rules.js` |
 | B5 | CHUA CHAY | `npm run test:concurrency`; phần mô phỏng đã nằm trong unit test |
 | B6 | XONG (code, 5 unit test đạt), CHUA CHAY (e2e) | `common/outbox.js`, collection `outbox` ở mỗi database. Chưa cùng giao dịch với ghi nghiệp vụ, xem README mục Hạn chế |
 | B7 | KHÔNG THỰC HIỆN (quyết định của nhóm) | Nêu như hạn chế: MongoDB chưa bật xác thực |

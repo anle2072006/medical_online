@@ -34,7 +34,7 @@ node scripts/seed.js             # (tùy chọn) nạp 6 bác sĩ + 3 bệnh nh�
 | http://localhost:15673 | Giao diện quản trị RabbitMQ (guest / guest) |
 | mongodb://127.0.0.1:27030 | MongoDB (mỗi service một database `<service>_db`); cổng chỉ bind vào 127.0.0.1 |
 | http://localhost:9090 | Prometheus |
-| http://localhost:3000 | Grafana (admin / admin) |   
+| http://localhost:3000 | Grafana (admin / admin) |
 
 Chỉ cổng 8080 là bắt buộc phải mở. Các service nội bộ (3001 đến 3006, 4000) không mở ra ngoài mạng Docker.
 
@@ -53,20 +53,28 @@ npm run dev          # chạy 8 tiến trình, mở http://localhost:8080
 
 | Lệnh | Cần hệ thống chạy? | Nội dung |
 |---|---|---|
-| `npm run test:unit` | Không | 47 kiểm thử đơn vị (`node:test`): 5 luật duyệt ca, tỷ lệ hoàn tiền, bảng chuyển trạng thái FSM, optimistic locking với 20 yêu cầu đồng thời, transactional outbox, refresh token, kiểm tra đầu vào ca làm sau refresh token |
+| `npm run test:unit` | Không | 49 kiểm thử đơn vị (`node:test`): 5 luật duyệt ca, tỷ lệ hoàn tiền, bảng chuyển trạng thái FSM, optimistic locking với 20 yêu cầu đồng thời, transactional outbox, refresh token, kiểm tra đầu vào ca làm, metrics Prometheus |
 | `npm test` | Có | 75 kiểm tra end-to-end qua gateway: đặt lịch, thanh toán OTP, Saga hoàn tiền, FHIR, xác minh email, refresh token (mục 11b), giới hạn dữ liệu nhập, giới hạn tần suất |
 | `npm run test:concurrency` | Có | 20 bệnh nhân cùng đặt một slot: đúng 1 thành công, 19 nhận `SLOT_TAKEN` (mất khoảng 2 phút vì gateway giới hạn 20 lần đăng ký/phút) |
 | `npm run dlq:replay` | Có | Phát lại sự kiện trong dead-letter queue (`--dry-run` để chỉ xem, `--service=billing` để chọn service) |
 
-`npm test` và `npm run test:concurrency` cần hệ thống chạy với **ba biến kiểm thử** (mặc định đều tắt, không bật khi chạy thật):
+`npm test` và `npm run test:concurrency` cần hệ thống chạy với **bốn biến kiểm thử** (mặc định đều tắt, không bật khi chạy thật):
 
 ```bash
-# Docker:
-EXPOSE_DEV_OTP=true VNPAY_REQUIRE_OTP=false ALLOW_MOCK_ADMIN=true docker compose up -d --build
-# Không Docker (npm run dev, NODE_ENV khác production): chỉ cần EXPOSE_DEV_OTP=true npm run dev
+# Docker (Linux/macOS/Git Bash):
+EXPOSE_DEV_OTP=true VNPAY_REQUIRE_OTP=false ALLOW_MOCK_ADMIN=true LICENSE_CHECK_MS=3000 docker compose up -d --build
+# Không Docker (npm run dev, NODE_ENV khác production):
+EXPOSE_DEV_OTP=true ALLOW_MOCK_ADMIN=true LICENSE_CHECK_MS=3000 npm run dev
 ```
 
-`EXPOSE_DEV_OTP` làm API đăng ký trả kèm mã OTP (để test tự xác minh email), `VNPAY_REQUIRE_OTP=false` bỏ bước OTP của cổng thanh toán giả lập, `ALLOW_MOCK_ADMIN` cho phép thu hồi giấy phép giả lập. Sau `npm test` đợi 1 phút trước khi chạy lại vì bài kiểm tra giới hạn tần suất làm gateway chặn đăng nhập từ máy bạn trong 1 phút.
+```powershell
+# Docker (PowerShell):
+$env:EXPOSE_DEV_OTP="true"; $env:VNPAY_REQUIRE_OTP="false"; $env:ALLOW_MOCK_ADMIN="true"; $env:LICENSE_CHECK_MS="3000"; docker compose up -d --build
+# Không Docker (PowerShell):
+$env:EXPOSE_DEV_OTP="true"; $env:ALLOW_MOCK_ADMIN="true"; $env:LICENSE_CHECK_MS="3000"; npm run dev
+```
+
+`EXPOSE_DEV_OTP` làm API đăng ký trả kèm mã OTP (để test tự xác minh email), `VNPAY_REQUIRE_OTP=false` bỏ bước OTP của cổng thanh toán giả lập, `ALLOW_MOCK_ADMIN` cho phép thu hồi giấy phép giả lập, `LICENSE_CHECK_MS=3000` đặt chu kỳ kiểm tra giấy phép là 3 giây để test mục 8 (giấy phép bị thu hồi thì khóa tự động) thấy kết quả trong 20 giây; thiếu biến này test mục 8 sẽ thất bại. Sau `npm test` đợi 1 phút trước khi chạy lại vì bài kiểm tra giới hạn tần suất làm gateway chặn đăng nhập từ máy bạn trong 1 phút.
 
 ## Gửi email thật
 

@@ -12,6 +12,9 @@ digraph G {
     mq [label="rabbitmq:3.13-management\n5672 (nội bộ) · 15673→15672 (UI)", fillcolor="#FFF6D6", color="#C9A227"];
     mg [label="mongo:7\n27017 (nội bộ) · 27030→27017", fillcolor="#F4FBFC"];
     vol [label="volume mongo-data\n(/data/db)", shape=cylinder, fillcolor="#F4FBFC"];
+    pr [label="prometheus:v2.53.0\n127.0.0.1:9090 · volume prometheus-data", fillcolor="#EAF6E3", color="#4E9A2F"];
+    gf [label="grafana:11.1.0\n127.0.0.1:3000 · volume grafana-data", fillcolor="#EAF6E3", color="#4E9A2F"];
+    ng [label="ngrok (profile public)\n127.0.0.1:4040 (giao diện)\nthay thế: cloudflared", fillcolor="#F3E8FB", color="#7B4BA8"];
   }
   ext [label="Internet: SMTP (Gmail/Mailtrap),\nmeet.jit.si, cdnjs (Swagger UI)", fillcolor="white", color="#C9A227"];
   user -> gw [label="HTTP 8080"];
@@ -24,4 +27,13 @@ digraph G {
   user -> mg [label="27030 (seed, Compass)", style=dotted];
   user -> ext [style=dotted];
   gw -> mk [style=dotted];
+  ext2 [label="Internet: ngrok cloud\nhttps://....ngrok-free.app", fillcolor="white", color="#7B4BA8"];
+  pr -> gw [label="GET /metrics mỗi 15 giây\ntới cả 8 service", fontsize=9, style=dashed, color="#4E9A2F"];
+  pr -> mq [label="15692", fontsize=9, style=dashed, color="#4E9A2F"];
+  gf -> pr [label="PromQL", color="#4E9A2F"];
+  user -> gf [label="UI 3000", style=dotted];
+  user -> pr [label="UI 9090", style=dotted];
+  ng -> gw [label="chuyển tiếp :8080", color="#7B4BA8", style=bold];
+  ng -> ext2 [label="tunnel", color="#7B4BA8"];
+  user -> ext2 [label="HTTPS công khai", style=dotted, color="#7B4BA8"];
 }

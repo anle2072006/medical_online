@@ -20,6 +20,10 @@ digraph G {
   mock [label=<<b>mock-externals :4000</b><br/>Doctor Verification<br/>VNPay sandbox>];
   smtp [label="SMTP\n(Gmail / Mailtrap)"];
   jitsi [label="Jitsi Meet\n(meet.jit.si)"];
+  prom [label=<<b>Prometheus :9090</b><br/>quét GET /metrics mỗi 15 giây<br/>8 service + RabbitMQ (:15692)>, fillcolor="#EAF6E3", color="#4E9A2F"];
+  graf [label=<<b>Grafana :3000</b><br/>dashboard SINA Clinic, 15 biểu đồ<br/>nguồn dữ liệu: Prometheus>, fillcolor="#EAF6E3", color="#4E9A2F"];
+  ngrok [label=<<b>ngrok / Cloudflare Tunnel</b><br/>địa chỉ https công khai<br/>(profile public, TRUST_PROXY=1)>, fillcolor="#F3E8FB", color="#7B4BA8"];
+  net [label="Người dùng từ Internet", fillcolor="#FFFFFF", color="#7B4BA8"];
 
   browser -> gw [label="REST/HTTP", color="#005162"];
   gw -> identity; gw -> scheduling; gw -> billing; gw -> records; gw -> tele; gw -> notify;
@@ -32,4 +36,10 @@ digraph G {
   billing -> mock [label="REST /vnpay/*  ⇄  webhook IPN", constraint=false, color="#C9A227", penwidth=1.2];
   notify -> smtp [label="email", constraint=false, color="#C9A227"];
   tele -> jitsi [label="đường dẫn phòng", constraint=false, color="#C9A227", style=dotted];
+  {rank=same; prom; graf; ngrok; net;}
+  prom -> mq [style=dashed, color="#4E9A2F", constraint=false, arrowhead=none];
+  graf -> prom [color="#4E9A2F", constraint=false, xlabel="PromQL"];
+  net -> ngrok [color="#7B4BA8", constraint=false, xlabel="HTTPS"];
+  ngrok -> gw [color="#7B4BA8", constraint=false, style=bold, xlabel="chuyển tiếp :8080 (/metrics trả 404)"];
+  prom -> gw [style=dashed, color="#4E9A2F", constraint=false, xlabel="/metrics"];
 }
