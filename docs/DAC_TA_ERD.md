@@ -247,7 +247,3 @@ Hai database độc lập, vẽ chung một hình. Tele có sessions và outbox.
 | outbox (tele_db, notify_db) | sent_at | string (ISO) |  | Thời điểm được xác nhận; bản ghi đã gửi cũ hơn 1 ngày bị dọn mỗi giờ |
 | outbox (tele_db, notify_db) | msg | object |  | Nội dung sự kiện { id, type, at, data } trong tele_db hoặc notify_db |
 
-## Ghi chú
-
-- MongoDB chưa bật xác thực (B7 không thực hiện): các service dùng chung một máy chủ, tách bằng database riêng, chưa tách bằng quyền truy cập.
-- `outbox` được ghi sau bước ghi dữ liệu nghiệp vụ, chưa cùng một giao dịch (cần replica set); sự kiện có thể được gửi nhiều hơn một lần, consumer xử lý idempotent. Với sự kiện chứa OTP, relay thay `data.otp` trong `outbox.msg` bằng `[da xoa sau khi gui]` ngay khi broker xác nhận, nên mã không nằm lại trong database.
