@@ -1,7 +1,5 @@
 # Đặc tả ERD
 
-MongoDB không có khóa ngoại: quan hệ trong một database thể hiện bằng trường tham chiếu và chỉ mục; giữa các service chỉ có tham chiếu logic theo id, không truy vấn chéo database. Mọi database đều có collection `outbox` (transactional outbox, B6); identity_db có thêm `refresh_tokens` (B3). Ảnh sơ đồ ở `docs/diagrams/`, nguồn Mermaid ở `docs/diagrams/source/`.
-
 ## 0. Tham chiếu giữa các database
 
 ![xref](diagrams/xref.png)
