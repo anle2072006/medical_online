@@ -44,7 +44,7 @@ input:focus{border-color:#0095A8}small{display:block;margin-top:14px;color:#5b8f
 <div id="s2"><p>Nhập mã OTP vừa gửi về email của bạn (hiệu lực 5 phút).</p><input id="otp" inputmode="numeric" maxlength="6" placeholder="------" autocomplete="one-time-code">
 <button class="ok" onclick="pay()">Xác nhận thanh toán</button><button class="no" onclick="sendOtp()">Gửi lại mã OTP</button></div>
 <div class="msg" id="m"></div><button class="no" onclick="failPay()" style="margin-top:18px">Giả lập thanh toán thất bại</button>
-<small>Trang giả lập cổng thanh toán, dùng cho đồ án.</small></div>
+</div>
 <script>
 const T='${tx}', m=document.getElementById('m');
 function say(t,bad){m.textContent=t;m.className='msg'+(bad?' err':'');}

@@ -230,11 +230,12 @@ async function main() {
 
   // ----- Su kien -----
   bus.on('doctor.registered', async (d) => { await setDoctorStatus(d.doctorId, 'verifying', null, null); verifyLoop(d.doctorId); });
-  bus.on('doctor.absent', async (d) => {
+  const recordAbsence = async (d) => { // vang mat (UC22) hoac huy lich khi da het luot bao ban mien tru
     await absences.insertIgnore({ doctor_id: d.doctorId, appointment_id: d.appointmentId, at: nowIso() });
     const since = new Date(Date.now() - 30 * 864e5).toISOString();
     if ((await absences.count({ doctor_id: d.doctorId, at: { $gte: since } })) >= 3) await setDoctorStatus(d.doctorId, 'suspended', 'ABSENCE', 'doctor.suspended', { suspendedUntil: new Date(Date.now() + 7 * 864e5).toISOString() });
-  });
+  };
+  bus.on('doctor.absent', recordAbsence); bus.on('doctor.cancel_counted', recordAbsence);
   bus.on('doctor.leave_started', async (d) => { const x = await doctors.get({ user_id: d.doctorId }); if (x && x.status === 'active') await setDoctorStatus(d.doctorId, 'on_leave', null, 'doctor.on_leave'); });
   bus.on('doctor.leave_ended', async (d) => { const x = await doctors.get({ user_id: d.doctorId }); if (x && x.status === 'on_leave') await setDoctorStatus(d.doctorId, 'active', null, 'doctor.returned'); });
   await bus.start();
