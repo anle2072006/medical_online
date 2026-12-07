@@ -1,6 +1,7 @@
 erDiagram
   users ||--o{ notifications : "user_id"
   sessions {
+    string _db "tele_db"
     string appointment_id UK "tham chiếu Scheduling"
     string room "sina-clinic-uuid"
     string patient_id
@@ -12,6 +13,7 @@ erDiagram
     string patient_joined_at
   }
   users {
+    string _db "notify_db"
     string id PK "bản sao từ sự kiện"
     string email
     string full_name
@@ -27,11 +29,13 @@ erDiagram
     int retry_count
     bool read
     bool inapp
+    string created_at
   }
   reminders {
     string appointment_id UK
     string patient_id
     string doctor_id
+    string doctor_name
     string date
     string start
     bool sent24
@@ -39,6 +43,7 @@ erDiagram
     bool active
   }
   tele_outbox {
+    string _note "collection outbox của tele_db"
     string id PK "= id sự kiện"
     long seq "thứ tự gửi"
     bool sent "đã được broker xác nhận"
@@ -48,6 +53,7 @@ erDiagram
     object msg "id, type, at, data"
   }
   notify_outbox {
+    string _note "collection outbox của notify_db"
     string id PK "= id sự kiện"
     long seq "thứ tự gửi"
     bool sent "đã được broker xác nhận"

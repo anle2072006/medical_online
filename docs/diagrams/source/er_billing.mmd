@@ -8,6 +8,7 @@ erDiagram
     int amount
     string status "PENDING PAID FAILED REFUNDING REFUNDED VOID"
     int attempts
+    string created_at
   }
   payments {
     string id PK
@@ -15,6 +16,7 @@ erDiagram
     string txn_ref UK
     string status "CREATED SUCCESS FAILED"
     string pay_url
+    string created_at
   }
   refunds {
     string id PK
@@ -23,6 +25,7 @@ erDiagram
     int amount
     string status "PENDING DONE"
     string refund_ref
+    string created_at
   }
   processed_ipn {
     string idempotency_key UK "txnRef:status"

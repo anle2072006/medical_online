@@ -4,6 +4,7 @@ erDiagram
   shifts ||--o{ slots : "shift_id"
   slots ||--o| appointments : "slot_id (hold_appt)"
   appointments ||--o{ appointment_log : "appointment_id"
+  doctors_cache ||--o{ coverage_alerts : "doctor_id"
   doctors_cache {
     string id PK
     string full_name
@@ -21,6 +22,7 @@ erDiagram
     string start_date
     string status "SUBMITTED APPROVED REJECTED CANCELLED"
     string reject_code
+    string created_at
   }
   leaves {
     string id PK
@@ -60,12 +62,19 @@ erDiagram
     string cancelled_by
     int refund_percent
     bool released "slot đã được nhả"
+    string created_at
   }
   appointment_log {
     string appointment_id FK
     string from_status
     string to_status
     string reason
+    string at
+  }
+  coverage_alerts {
+    string key UK "doctor_id:tuần"
+    string doctor_id FK
+    string week
     string at
   }
   outbox {

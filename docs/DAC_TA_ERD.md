@@ -1,7 +1,5 @@
 # Đặc tả ERD
 
-MongoDB không có khóa ngoại: quan hệ trong một database thể hiện bằng trường tham chiếu và chỉ mục; giữa các service chỉ có tham chiếu logic theo id, không truy vấn chéo database. Mọi database đều có collection `outbox` (transactional outbox, B6); identity_db có thêm `refresh_tokens` (B3). Ảnh sơ đồ ở `docs/diagrams/`, nguồn Mermaid ở `docs/diagrams/source/`.
-
 ## 0. Tham chiếu giữa các database
 
 ![xref](diagrams/xref.png)
@@ -73,7 +71,7 @@ Quan hệ: users 1-0..1 doctors (chỉ vai trò doctor); users 1-n doctor_status
 
 ![ERD Scheduling (scheduling_db)](diagrams/er_scheduling.png)
 
-Quan hệ: doctors_cache 1-n shifts, leaves; shifts 1-n slots; slots 1-0..1 appointments (qua slot_id và hold_appt); appointments 1-n appointment_log. patient_id, doctor_id là tham chiếu logic sang Identity.
+Quan hệ: doctors_cache 1-n shifts, leaves; shifts 1-n slots; slots 1-0..1 appointments (qua slot_id và hold_appt); appointments 1-n appointment_log; doctors_cache 1-n coverage_alerts. patient_id, doctor_id là tham chiếu logic sang Identity.
 
 | Collection | Trường | Kiểu | Khóa / chỉ mục | Mô tả |
 |---|---|---|---|---|
@@ -121,6 +119,10 @@ Quan hệ: doctors_cache 1-n shifts, leaves; shifts 1-n slots; slots 1-0..1 appo
 | appointment_log | from_status, to_status | string |  | Trạng thái trước và sau (from_status = start khi tạo) |
 | appointment_log | reason | string / null |  | Mã lý do (SLOT_HELD, LATE_PAYMENT...) |
 | appointment_log | at | string (ISO) |  | Thời điểm chuyển |
+| coverage_alerts | key | string | PK logic, duy nhất | doctor_id:tuần, mỗi bác sĩ chỉ cảnh báo một lần mỗi tuần |
+| coverage_alerts | doctor_id | string | FK doctors_cache.id | Bác sĩ đăng ký chưa đủ giờ làm tối thiểu |
+| coverage_alerts | week | string |  | Tuần bị cảnh báo (phát sự kiện doctor.low_hours) |
+| coverage_alerts | at | string (ISO) |  | Thời điểm cảnh báo |
 | outbox | id | string | PK, duy nhất | Bằng id của sự kiện (msg.id), nên ghi trùng bị từ chối |
 | outbox | seq | long | Chỉ mục (sent, seq) | Số tăng dần trong tiến trình, giữ đúng thứ tự gửi |
 | outbox | sent | bool | Chỉ mục (sent, seq) | false = chưa được RabbitMQ xác nhận; true = đã gửi |
@@ -249,7 +251,3 @@ Hai database độc lập, vẽ chung một hình. Tele có sessions và outbox.
 | outbox (tele_db, notify_db) | sent_at | string (ISO) |  | Thời điểm được xác nhận; bản ghi đã gửi cũ hơn 1 ngày bị dọn mỗi giờ |
 | outbox (tele_db, notify_db) | msg | object |  | Nội dung sự kiện { id, type, at, data } trong tele_db hoặc notify_db |
 
-## Ghi chú
-
-- MongoDB chưa bật xác thực (B7 không thực hiện): các service dùng chung một máy chủ, tách bằng database riêng, chưa tách bằng quyền truy cập.
-- `outbox` được ghi sau bước ghi dữ liệu nghiệp vụ, chưa cùng một giao dịch (cần replica set); sự kiện có thể được gửi nhiều hơn một lần, consumer xử lý idempotent. Với sự kiện chứa OTP, relay thay `data.otp` trong `outbox.msg` bằng `[da xoa sau khi gui]` ngay khi broker xác nhận, nên mã không nằm lại trong database.

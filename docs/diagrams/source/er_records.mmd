@@ -1,14 +1,16 @@
 erDiagram
   appts ||--o| records : "appointment_id"
   records ||--o| prescriptions : "record_id"
-  drugs ||--o{ prescriptions : "items.drugId (nhúng)"
+  drugs ||..o{ prescriptions : "items.drugId (nhúng)"
   appts {
     string appointment_id UK "bản sao tối thiểu từ sự kiện"
     string patient_id
     string doctor_id
     string patient_name
     string doctor_name
-    string status
+    string date
+    string start
+    string status "confirmed in_progress completed cancelled no_show"
   }
   records {
     string id PK
@@ -19,14 +21,18 @@ erDiagram
     string diagnosis
     string notes
     object fhir "Encounter"
+    string created_at
   }
   prescriptions {
     string id PK
     string code UK "RX-XXXXXX"
     string record_id FK
+    string appointment_id
     string patient_id
+    string doctor_id
     string status "ISSUED COLLECTED"
-    array items "drugId, dosage, quantity"
+    array items "drugId, drugName, dosage, quantity"
+    string created_at
     string collected_at
   }
   drugs {
