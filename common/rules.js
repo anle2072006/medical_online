@@ -41,6 +41,27 @@ function checkShiftRules({ doctorStatus, shift, sameDay = [], now = Date.now() }
 }
 
 // ----- Ty le hoan tien khi huy: >=24h: 100%, tu 2h den duoi 24h: 50%, duoi 2h: 0% -----
+
+// ----- Gio lam toi thieu moi tuan va bao ban dot xuat co ly do chinh dang -----
+// Ca lam la ca lap lai hang tuan nen tong gio cac ca APPROVED chinh la so gio lam moi tuan cua bac si.
+const MIN_WEEKLY_MIN = 1800;                               // moi bac si active: it nhat 30 gio ca da duyet moi tuan
+const EXCUSE_LIMIT = 2;                                   // so lan bao ban dot xuat duoc mien trong cua so duoi day
+const EXCUSE_WINDOW_DAYS = 30;
+const EXCUSE_REASONS = ['EMERGENCY', 'SICK', 'FAMILY', 'OTHER'];
+const shiftMinutes = (s) => toMin(s.end_time) - toMin(s.start_time);
+const weeklyMinutes = (shifts) => shifts.filter((s) => s.status === 'APPROVED').reduce((m, s) => m + shiftMinutes(s), 0);
+// doctors: cac bac si active [{ id }]; shifts: ca cua ho (chi tinh APPROVED).
+// Tra ve: bac si nao chua du gio, so bac si co it nhat mot ca, va he thong co du `minDoctors` bac si co ca hay chua.
+function coverageReport({ doctors, shifts, minMinutes = MIN_WEEKLY_MIN, minDoctors = 1 }) {
+  const per = new Map();
+  for (const s of shifts) if (s.status === 'APPROVED') per.set(s.doctor_id, (per.get(s.doctor_id) || 0) + shiftMinutes(s));
+  const rows = doctors.map((d) => ({ doctorId: d.id, minutes: per.get(d.id) || 0 }));
+  const working = rows.filter((r) => r.minutes > 0).length;
+  return { rows, under: rows.filter((r) => r.minutes < minMinutes), working, minDoctors, enoughDoctors: working >= minDoctors };
+}
+// Bao ban dot xuat: `priorExcused` lan da bao trong cua so 30 ngay. Du luot mien thi EXCUSED (khong tinh vang);
+// het luot van duoc huy va hoan 100% cho benh nhan nhung tinh nhu mot lan vang (COUNTED).
+const excuseDecision = (priorExcused, limit = EXCUSE_LIMIT) => (priorExcused < limit ? 'EXCUSED' : 'COUNTED');
 function refundPercent(startAtMs, now = Date.now()) {
   const hours = (startAtMs - now) / 36e5;
   return hours >= 24 ? 100 : hours >= 2 ? 50 : 0;
@@ -68,4 +89,5 @@ async function holdSlot(slots, slot, apptId) {
   return n > 0;
 }
 
-module.exports = { REJECT, validWeekday, validTime, validDate, firstOccurrence, checkShiftRules, refundPercent, refundAmount, APPT_FSM, canTransition, TERMINAL, holdSlot };
+module.exports = { REJECT, validWeekday, validTime, validDate, firstOccurrence, checkShiftRules, refundPercent, refundAmount, APPT_FSM, canTransition, TERMINAL, holdSlot,
+  MIN_WEEKLY_MIN, EXCUSE_LIMIT, EXCUSE_WINDOW_DAYS, EXCUSE_REASONS, weeklyMinutes, coverageReport, excuseDecision };

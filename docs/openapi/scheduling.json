@@ -322,6 +322,98 @@
         "description": "Vai tro: doctor."
       }
     },
+    "/api/scheduling/shifts/summary": {
+      "get": {
+        "summary": "So gio ca da duyet moi tuan so voi muc toi thieu 8 gio, va so bac si co ca trong he thong",
+        "tags": [
+          "Scheduling Service"
+        ],
+        "operationId": "get_scheduling__shifts_summary",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "200 { weeklyHours, minHours, ok, system: { doctorsWithShifts, minDoctors, ok } }"
+          },
+          "401": {
+            "description": "UNAUTHORIZED"
+          },
+          "403": {
+            "description": "FORBIDDEN"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "description": "Vai tro: doctor."
+      }
+    },
+    "/api/scheduling/appointments/{id}/doctor-cancel": {
+      "post": {
+        "summary": "Bac si bao ban dot xuat: huy lich, hoan 100%. 2 lan dau trong 30 ngay duoc mien, tu lan 3 tinh nhu vang mat",
+        "tags": [
+          "Scheduling Service"
+        ],
+        "operationId": "post_scheduling__appointments_id_doctor_cancel",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "200 { ok, excused, countedAsAbsence, freeLeft }"
+          },
+          "400": {
+            "description": "INVALID_REASON"
+          },
+          "401": {
+            "description": "UNAUTHORIZED"
+          },
+          "403": {
+            "description": "FORBIDDEN"
+          },
+          "404": {
+            "description": "NOT_FOUND"
+          },
+          "409": {
+            "description": "CANNOT_CANCEL, ALREADY_STARTED"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "description": "Vai tro: doctor.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "reason": {
+                    "type": "string",
+                    "description": "EMERGENCY|SICK|FAMILY|OTHER"
+                  },
+                  "note": {
+                    "type": "string",
+                    "description": "string?(<=300)"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/scheduling/appointments": {
       "post": {
         "summary": "Dat lich: giu slot 15 phut bang optimistic locking, khoi tao thanh toan",

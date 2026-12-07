@@ -160,7 +160,6 @@ test('outbox: da gui roi thi khong gui lai', async () => {
   assert.deepEqual(sent, ['a']);
 });
 
-
 // ===== Dau vao ca lam (khong treo service, khong lot gio/ngay gia) =====
 const { validWeekday, validTime, validDate, firstOccurrence: firstOcc } = require('../common/rules');
 test('validWeekday: chi nhan so nguyen 0..6', () => {
@@ -227,3 +226,26 @@ test('metrics: /metrics an khi yeu cau di qua proxy (x-forwarded-for); middlewar
   assert.match(t, /http_requests_total\{service="demo2",method="GET",route="\/api\/:service\/\*",status="429"\} 1/);
   assert.match(t, /http_request_duration_seconds_count\{service="demo2",method="GET",route="\/api\/:service\/\*"\} 1/);
 });
+
+// ----- Gio lam toi thieu moi tuan & bao ban dot xuat -----
+const sh = (doctor_id, start_time, end_time, status = 'APPROVED') => ({ doctor_id, start_time, end_time, status });
+const fullWeek = (id) => ['08:00', '08:00', '08:00', '08:00'].map((t) => sh(id, t, '16:00')); // 4 ca x 8 gio = 32 gio >= 30 gio
+test('weeklyMinutes: chi cong ca APPROVED', () => {
+  assert.equal(R.weeklyMinutes([sh('a', '08:00', '12:00'), sh('a', '13:00', '17:00'), sh('a', '18:00', '19:00', 'REJECTED'), sh('a', '09:00', '10:00', 'CANCELLED')]), 480);
+});
+test('coverageReport: bac si duoi 30 gio bi dua vao danh sach thieu gio, du 30 gio thi khong', () => {
+  const rep = R.coverageReport({ doctors: [{ id: 'a' }, { id: 'b' }, { id: 'c' }], shifts: [...fullWeek('a'), sh('b', '08:00', '12:00'), sh('b', '13:00', '16:30', 'CANCELLED')], minDoctors: 2 });
+  assert.deepEqual(rep.under.map((r) => r.doctorId).sort(), ['b', 'c']);
+  assert.equal(rep.working, 2);
+  assert.equal(rep.enoughDoctors, true);
+});
+test('coverageReport: he thong khong du bac si co ca', () => {
+  const rep = R.coverageReport({ doctors: [{ id: 'a' }, { id: 'b' }, { id: 'c' }], shifts: [...fullWeek('a')], minDoctors: 3 });
+  assert.equal(rep.working, 1); assert.equal(rep.enoughDoctors, false);
+  assert.equal(R.coverageReport({ doctors: [], shifts: [], minDoctors: 1 }).enoughDoctors, false);
+});
+test('excuseDecision: 2 lan dau duoc mien, tu lan 3 tinh la vang', () => {
+  assert.equal(R.excuseDecision(0), 'EXCUSED'); assert.equal(R.excuseDecision(1), 'EXCUSED');
+  assert.equal(R.excuseDecision(2), 'COUNTED'); assert.equal(R.excuseDecision(5), 'COUNTED');
+});
+test('ly do bao ban hop le', () => { assert.deepEqual(R.EXCUSE_REASONS, ['EMERGENCY', 'SICK', 'FAMILY', 'OTHER']); });

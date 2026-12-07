@@ -98,6 +98,7 @@ async function main() {
   on('consultation.completed', (d) => push(d.patientId, 'consultation.completed', 'Buổi khám đã hoàn tất', d.hasPrescription ? 'Bệnh án và đơn thuốc đã có trong mục Bệnh án và đơn thuốc.' : 'Bệnh án đã có trong mục Bệnh án và đơn thuốc.'));
   on('prescription.issued', (d) => push(d.patientId, 'prescription.issued', 'Đơn thuốc đã được kê', `Mã đơn ${d.code}: ${(d.items || []).join(', ')}. Hãy mang mã đơn này đến cơ sở bán thuốc gần nhất để nhận thuốc.`));
   on('patient.no_show', (d) => push(d.patientId, 'patient.no_show', 'Bạn đã vắng buổi khám', 'Lịch hẹn được đóng và không hoàn phí theo chính sách.'));
+  on('doctor.low_hours', (d) => push(d.doctorId, 'doctor.low_hours', 'Bạn chưa đủ giờ làm tối thiểu', `Tuần này bạn mới có ${Math.round(d.minutes / 6) / 10} giờ ca đã duyệt, cần ít nhất ${d.minMinutes / 60} giờ mỗi tuần. Hãy đăng ký thêm ca trong mục Ca làm việc.`));
   on('doctor.absent', (d) => push(d.patientId, 'doctor.absent', 'Bác sĩ vắng mặt', 'Bạn được hoàn tiền 100%. Xin lỗi vì sự bất tiện này.'));
   await bus.start();
 
