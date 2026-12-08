@@ -112,5 +112,7 @@
 | prescription.collected | records | - | Benh nhan da nhan thuoc |
 | patient.no_show | tele | scheduling, records, notify | Benh nhan vang mat: lich no_show, khong hoan phi |
 | doctor.low_hours | scheduling | notify | Bac si chua du 30 gio ca da duyet trong tuan: nhac dang ky them (moi tuan mot lan) |
+| doctor.low_hours_warning | scheduling | notify | Bac si thieu gio ca 2 tuan lien tiep: canh cao, tuan thu 3 thieu nua se bi tam khoa |
+| doctor.low_hours_suspend | scheduling | identity | Bac si thieu gio ca 3 tuan lien tiep: tam khoa 7 ngay (identity phat doctor.suspended) |
 | doctor.cancel_counted | scheduling | identity | Bac si bao ban dot xuat qua so luot mien tru: tinh nhu mot lan vang mat |
 | doctor.absent | tele | scheduling, identity, notify | Bac si vang mat qua 15 phut: huy, hoan 100%, dem vang mat |
