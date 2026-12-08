@@ -40,11 +40,9 @@ function checkShiftRules({ doctorStatus, shift, sameDay = [], now = Date.now() }
   return null;
 }
 
-// ----- Ty le hoan tien khi huy: >=24h: 100%, tu 2h den duoi 24h: 50%, duoi 2h: 0% -----
-
 // ----- Gio lam toi thieu moi tuan va bao ban dot xuat co ly do chinh dang -----
 // Ca lam la ca lap lai hang tuan nen tong gio cac ca APPROVED chinh la so gio lam moi tuan cua bac si.
-const MIN_WEEKLY_MIN = 1800;                               // moi bac si active: it nhat 30 gio ca da duyet moi tuan
+const MIN_WEEKLY_MIN = 1800;                              // moi bac si active: it nhat 30 gio ca da duyet moi tuan
 const EXCUSE_LIMIT = 2;                                   // so lan bao ban dot xuat duoc mien trong cua so duoi day
 const EXCUSE_WINDOW_DAYS = 30;
 const EXCUSE_REASONS = ['EMERGENCY', 'SICK', 'FAMILY', 'OTHER'];
@@ -62,6 +60,12 @@ function coverageReport({ doctors, shifts, minMinutes = MIN_WEEKLY_MIN, minDocto
 // Bao ban dot xuat: `priorExcused` lan da bao trong cua so 30 ngay. Du luot mien thi EXCUSED (khong tinh vang);
 // het luot van duoc huy va hoan 100% cho benh nhan nhung tinh nhu mot lan vang (COUNTED).
 const excuseDecision = (priorExcused, limit = EXCUSE_LIMIT) => (priorExcused < limit ? 'EXCUSED' : 'COUNTED');
+// Phat khi thieu gio toi thieu: `strikes` = so tuan LIEN TIEP thieu gio (tinh ca tuan vua chot).
+// Tuan 1 nhac nho, tuan 2 canh cao, tuan 3 tam khoa 7 ngay (khong nhan lich moi; sau 7 ngay tu mo lai, dem lai tu dau).
+const LOW_HOURS_SUSPEND_AFTER = 3, LOW_HOURS_SUSPEND_DAYS = 7;
+const lowHoursPenalty = (strikes) => (strikes >= LOW_HOURS_SUSPEND_AFTER ? 'SUSPEND' : strikes === 2 ? 'WARN' : strikes === 1 ? 'REMIND' : 'NONE');
+
+// ----- Ty le hoan tien khi huy: >=24h: 100%, tu 2h den duoi 24h: 50%, duoi 2h: 0% -----
 function refundPercent(startAtMs, now = Date.now()) {
   const hours = (startAtMs - now) / 36e5;
   return hours >= 24 ? 100 : hours >= 2 ? 50 : 0;
@@ -90,4 +94,5 @@ async function holdSlot(slots, slot, apptId) {
 }
 
 module.exports = { REJECT, validWeekday, validTime, validDate, firstOccurrence, checkShiftRules, refundPercent, refundAmount, APPT_FSM, canTransition, TERMINAL, holdSlot,
-  MIN_WEEKLY_MIN, EXCUSE_LIMIT, EXCUSE_WINDOW_DAYS, EXCUSE_REASONS, weeklyMinutes, coverageReport, excuseDecision };
+  MIN_WEEKLY_MIN, EXCUSE_LIMIT, EXCUSE_WINDOW_DAYS, EXCUSE_REASONS, weeklyMinutes, coverageReport, excuseDecision,
+  LOW_HOURS_SUSPEND_AFTER, LOW_HOURS_SUSPEND_DAYS, lowHoursPenalty };

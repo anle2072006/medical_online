@@ -160,6 +160,7 @@ test('outbox: da gui roi thi khong gui lai', async () => {
   assert.deepEqual(sent, ['a']);
 });
 
+
 // ===== Dau vao ca lam (khong treo service, khong lot gio/ngay gia) =====
 const { validWeekday, validTime, validDate, firstOccurrence: firstOcc } = require('../common/rules');
 test('validWeekday: chi nhan so nguyen 0..6', () => {
@@ -249,3 +250,8 @@ test('excuseDecision: 2 lan dau duoc mien, tu lan 3 tinh la vang', () => {
   assert.equal(R.excuseDecision(2), 'COUNTED'); assert.equal(R.excuseDecision(5), 'COUNTED');
 });
 test('ly do bao ban hop le', () => { assert.deepEqual(R.EXCUSE_REASONS, ['EMERGENCY', 'SICK', 'FAMILY', 'OTHER']); });
+test('lowHoursPenalty: tuan 1 nhac, tuan 2 canh cao, tuan 3 tro di tam khoa', () => {
+  assert.equal(R.lowHoursPenalty(0), 'NONE'); assert.equal(R.lowHoursPenalty(1), 'REMIND');
+  assert.equal(R.lowHoursPenalty(2), 'WARN'); assert.equal(R.lowHoursPenalty(3), 'SUSPEND'); assert.equal(R.lowHoursPenalty(7), 'SUSPEND');
+  assert.equal(R.LOW_HOURS_SUSPEND_AFTER, 3); assert.equal(R.LOW_HOURS_SUSPEND_DAYS, 7);
+});

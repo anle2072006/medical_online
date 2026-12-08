@@ -3,6 +3,7 @@
 const crypto = require('node:crypto');
 const bcrypt = require('bcryptjs');
 const C = require('../../common');
+const R = require('../../common/rules');
 const { CONFIG, uid, nowIso, HttpError, wrap, auth, internalOnly, callJson, log } = C;
 
 const SPECIALTIES = ['Nội tổng quát', 'Nhi khoa', 'Da liễu', 'Tim mạch', 'Tai mũi họng', 'Thần kinh', 'Mắt', 'Răng hàm mặt'];
@@ -63,7 +64,7 @@ async function verifyLoop(doctorId, attempt = 0) {
 // Kiem tra dinh ky giay phep & het han khoa
 async function periodicCheck() {
   for (const d of await doctors.all({ status: { $in: ['active', 'suspended', 'on_leave'] } })) {
-    if (d.status === 'suspended' && d.reason === 'ABSENCE') {
+    if (d.status === 'suspended' && ['ABSENCE', 'LOW_HOURS'].includes(d.reason)) {
       if (d.suspended_until && d.suspended_until < nowIso()) await setDoctorStatus(d.user_id, 'active', null, 'doctor.reactivated');
       continue;
     }
@@ -236,6 +237,8 @@ async function main() {
     if ((await absences.count({ doctor_id: d.doctorId, at: { $gte: since } })) >= 3) await setDoctorStatus(d.doctorId, 'suspended', 'ABSENCE', 'doctor.suspended', { suspendedUntil: new Date(Date.now() + 7 * 864e5).toISOString() });
   };
   bus.on('doctor.absent', recordAbsence); bus.on('doctor.cancel_counted', recordAbsence);
+  // 3 tuan lien tiep thieu gio ca toi thieu: tam khoa 7 ngay (scheduling khoa slot, huy lich sap toi va hoan 100%); het han tu mo lai
+  bus.on('doctor.low_hours_suspend', async (d) => { const x = await doctors.get({ user_id: d.doctorId }); if (x && x.status === 'active') await setDoctorStatus(d.doctorId, 'suspended', 'LOW_HOURS', 'doctor.suspended', { suspendedUntil: new Date(Date.now() + R.LOW_HOURS_SUSPEND_DAYS * 864e5).toISOString() }); });
   bus.on('doctor.leave_started', async (d) => { const x = await doctors.get({ user_id: d.doctorId }); if (x && x.status === 'active') await setDoctorStatus(d.doctorId, 'on_leave', null, 'doctor.on_leave'); });
   bus.on('doctor.leave_ended', async (d) => { const x = await doctors.get({ user_id: d.doctorId }); if (x && x.status === 'on_leave') await setDoctorStatus(d.doctorId, 'active', null, 'doctor.returned'); });
   await bus.start();
