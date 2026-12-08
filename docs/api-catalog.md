@@ -32,7 +32,7 @@
 | DELETE | /shifts/:id | doctor | Huy ca (chi khi chua co lich dat) |
 | POST | /leaves | doctor | Xin nghi phep (tu duyet); huy hang loat va hoan tien lich bi anh huong |
 | GET | /leaves/mine | doctor | Ky nghi cua toi |
-| GET | /shifts/summary | doctor | So gio ca da duyet moi tuan so voi muc toi thieu 8 gio, va so bac si co ca trong he thong |
+| GET | /shifts/summary | doctor | So gio ca da duyet moi tuan so voi muc toi thieu 30 gio, va so bac si co ca trong he thong |
 | POST | /appointments/:id/doctor-cancel | doctor | Bac si bao ban dot xuat: huy lich, hoan 100%. 2 lan dau trong 30 ngay duoc mien, tu lan 3 tinh nhu vang mat |
 | POST | /appointments | patient | Dat lich: giu slot 15 phut bang optimistic locking, khoi tao thanh toan |
 | GET | /appointments/mine | any | Lich hen cua toi (phan trang ?page=&limit=, header X-Total-Count) |
@@ -111,6 +111,6 @@
 | prescription.issued | records | notify | Da phat hanh don thuoc dien tu |
 | prescription.collected | records | - | Benh nhan da nhan thuoc |
 | patient.no_show | tele | scheduling, records, notify | Benh nhan vang mat: lich no_show, khong hoan phi |
-| doctor.low_hours | scheduling | notify | Bac si chua du 8 gio ca da duyet trong tuan: nhac dang ky them (moi tuan mot lan) |
+| doctor.low_hours | scheduling | notify | Bac si chua du 30 gio ca da duyet trong tuan: nhac dang ky them (moi tuan mot lan) |
 | doctor.cancel_counted | scheduling | identity | Bac si bao ban dot xuat qua so luot mien tru: tinh nhu mot lan vang mat |
 | doctor.absent | tele | scheduling, identity, notify | Bac si vang mat qua 15 phut: huy, hoan 100%, dem vang mat |

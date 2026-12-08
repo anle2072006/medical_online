@@ -8,5 +8,7 @@ stateDiagram-v2
   BOOKED --> DONE: khám xong hoặc bệnh nhân vắng
   AVAILABLE --> BLOCKED: bác sĩ nghỉ phép / bị khóa
   BOOKED --> BLOCKED: bác sĩ hủy hoặc vắng mặt
+  HELD --> BLOCKED: bác sĩ nghỉ / bị khóa khi lịch đang chờ thanh toán
+  AVAILABLE --> [*]: bác sĩ hủy ca (xóa slot trống)
   BLOCKED --> AVAILABLE: bác sĩ hoạt động lại (DOCTOR_STATUS)
   DONE --> [*]

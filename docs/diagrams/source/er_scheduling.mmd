@@ -2,7 +2,7 @@ erDiagram
   doctors_cache ||--o{ shifts : "doctor_id"
   doctors_cache ||--o{ leaves : "doctor_id"
   shifts ||--o{ slots : "shift_id"
-  slots ||--o| appointments : "slot_id (hold_appt)"
+  slots ||--o{ appointments : "slot_id (hold_appt)"
   appointments ||--o{ appointment_log : "appointment_id"
   doctors_cache ||--o{ coverage_alerts : "doctor_id"
   doctors_cache {
@@ -62,6 +62,10 @@ erDiagram
     string cancelled_by
     int refund_percent
     bool released "slot đã được nhả"
+    string excused_at "bác sĩ báo bận"
+    string excuse_reason "EMERGENCY SICK FAMILY OTHER"
+    string excuse_note
+    bool excuse_counted "hết lượt miễn: tính như vắng"
     string created_at
   }
   appointment_log {

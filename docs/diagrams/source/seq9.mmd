@@ -1,0 +1,32 @@
+sequenceDiagram
+  participant D as Bác sĩ
+  participant GW as Gateway
+  participant SC as Scheduling
+  participant MQ as RabbitMQ
+  participant ID as Identity
+  participant BL as Billing
+  participant NT as Notify
+  D->>GW: POST /leaves (từ ngày, đến ngày)
+  GW->>SC: chuyển tiếp
+  SC->>SC: kiểm tra: hồ sơ active, không quá khứ, không trùng kỳ nghỉ khác
+  SC->>SC: lưu kỳ nghỉ APPROVED
+  SC-)MQ: leave.approved
+  SC-->>D: 201 APPROVED
+  MQ-)SC: leave.approved
+  SC->>SC: slot AVAILABLE trong kỳ nghỉ → BLOCKED
+  loop mỗi lịch pending, failed hoặc confirmed trong kỳ nghỉ
+    SC->>SC: hủy bởi DOCTOR, slot → BLOCKED
+    SC-)MQ: appointment.cancelled, refund.requested (100% nếu đã thanh toán)
+    MQ-)BL: hoàn tiền (Saga như luồng hủy)
+  end
+  MQ-)NT: thông báo bác sĩ và các bệnh nhân bị hủy lịch
+  Note over SC: job 15 giây
+  SC->>SC: đến ngày nghỉ: APPROVED → ACTIVE
+  SC-)MQ: doctor.leave_started
+  MQ-)ID: active → on_leave
+  ID-)MQ: doctor.on_leave
+  SC->>SC: hết kỳ nghỉ: ACTIVE → ENDED
+  SC-)MQ: doctor.leave_ended
+  MQ-)ID: on_leave → active
+  ID-)MQ: doctor.returned
+  MQ-)SC: bật lại bác sĩ, sinh lại slot cho các ca đã duyệt

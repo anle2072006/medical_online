@@ -53,7 +53,7 @@ npm run dev          # chạy 8 tiến trình, mở http://localhost:8080
 
 | Lệnh | Cần hệ thống chạy? | Nội dung |
 |---|---|---|
-| `npm run test:unit` | Không | 49 kiểm thử đơn vị (`node:test`): 5 luật duyệt ca, tỷ lệ hoàn tiền, bảng chuyển trạng thái FSM, optimistic locking với 20 yêu cầu đồng thời, transactional outbox, refresh token, kiểm tra đầu vào ca làm, metrics Prometheus |
+| `npm run test:unit` | Không | 54 kiểm thử đơn vị (`node:test`): 5 luật duyệt ca, tỷ lệ hoàn tiền, bảng chuyển trạng thái FSM, optimistic locking với 20 yêu cầu đồng thời, transactional outbox, refresh token, kiểm tra đầu vào ca làm, metrics Prometheus |
 | `npm test` | Có | 75 kiểm tra end-to-end qua gateway: đặt lịch, thanh toán OTP, Saga hoàn tiền, FHIR, xác minh email, refresh token (mục 11b), giới hạn dữ liệu nhập, giới hạn tần suất |
 | `npm run test:concurrency` | Có | 20 bệnh nhân cùng đặt một slot: đúng 1 thành công, 19 nhận `SLOT_TAKEN` (mất khoảng 2 phút vì gateway giới hạn 20 lần đăng ký/phút) |
 | `npm run dlq:replay` | Có | Phát lại sự kiện trong dead-letter queue (`--dry-run` để chỉ xem, `--service=billing` để chọn service) |
@@ -131,8 +131,10 @@ Số giấy phép giả lập: `BS#####` hợp lệ, `HH#####` hết hạn (bị
 | Duyệt ca (tự động, không admin) | Scheduling kiểm tra lần lượt 5 luật: `DOCTOR_NOT_VERIFIED` (bác sĩ chưa xác thực hoặc giấy phép hết hiệu lực), `OUT_OF_HOURS` (ngoài 07:00 đến 20:00), `SHIFT_OVERLAP` (trùng ca khác của chính bác sĩ), `OVER_LIMIT` (quá 8 giờ/ngày), `TOO_LATE` (đăng ký chưa trước 24 giờ). Đạt cả 5 thì duyệt ngay và sinh slot 30 ngày, vi phạm thì `REJECTED` kèm mã lý do. |
 | Giữ chỗ | Slot `HELD` 15 phút. Hết hạn hoặc thanh toán lỗi 3 lần thì trả slot. |
 | Chống đặt trùng | Optimistic locking bằng cột `version` của slot. |
-| Hoàn tiền | Hủy trước ≥24 giờ hoàn 100%, từ 2 đến 24 giờ hoàn 50%, trong 2 giờ cuối không hoàn, lỗi từ bác sĩ 100%. Saga: `cancelled → refunding → refunded`. |
-| Bác sĩ vắng mặt | Quá 15 phút không vào phòng: hoàn 100%. Vắng 3 lần trong 30 ngày thì tự động tạm khóa 7 ngày. |
+| Giờ làm tối thiểu | Mỗi bác sĩ `active` cần ít nhất 30 giờ ca đã duyệt mỗi tuần và hệ thống cần ít nhất 3 bác sĩ có ca (`MIN_DOCTORS_PER_WEEK`). Không phải luật duyệt ca: thiếu giờ thì gửi cảnh báo `doctor.low_hours` (mỗi bác sĩ một lần mỗi tuần). |
+| Báo bận đột xuất | Bác sĩ hủy một lịch sắp tới với lý do chính đáng (`POST /appointments/:id/doctor-cancel`): hoàn 100% cho bệnh nhân; 2 lần đầu trong 30 ngày được miễn, từ lần 3 tính như một lần vắng mặt. |
+| Hoàn tiền | Hủy trước ≥24 giờ hoàn 100%, từ 2 đến 24 giờ hoàn 50%, trong 2 giờ cuối không hoàn, lỗi từ bác sĩ 100%. Saga (choreography): `cancelled → refunding → refunded`. Hoàn tiền lỗi quá 3 lần thì vào dead-letter queue, phát lại bằng `npm run dlq:replay`. |
+| Bác sĩ vắng mặt | Quá 15 phút kể từ giờ hẹn, bác sĩ chưa vào phòng **trong khi bệnh nhân đã vào**: hoàn 100%. Nếu bệnh nhân chưa vào (bác sĩ vào hoặc cả hai cùng vắng) thì tính là bệnh nhân vắng, không hoàn phí và bác sĩ không bị ghi vắng mặt. Vắng 3 lần trong 30 ngày thì tự động tạm khóa 7 ngày. |
 | Giấy phép | Kiểm tra định kỳ, hết hạn thì `suspended`, bị thu hồi thì `deactivated`. |
 
 ## Cấu trúc thư mục
@@ -159,6 +161,12 @@ Biến môi trường chính: `JWT_SECRET`, `INTERNAL_KEY`, `WEBHOOK_SECRET`, `D
 
 ## Hạn chế đã biết
 
+- **`bus.publish` không chờ ghi outbox xong** trước khi trả lời HTTP, nên ngoài khoảng giữa hai lần ghi còn có một khoảng ngắn service chết trước khi bản ghi outbox kịp vào MongoDB. Hậu quả: có thể mất sự kiện; job đối soát hoàn tiền bù được riêng luồng hoàn tiền.
+- **Đổi lịch sang slot khác mức phí:** phí của lịch đổi theo slot mới nhưng hóa đơn không được điều chỉnh, nên số tiền hoàn sau đó tính theo hóa đơn cũ.
+- **Webhook thanh toán chưa đối chiếu số tiền** `amount` với hóa đơn (chữ ký có gồm `amount` nên không bị sửa giữa đường, nhưng cổng gửi số tiền sai vẫn được coi là đã thanh toán).
+- **Saga hoàn tiền chưa có job đối soát:** nếu service chết giữa `cancelled` và `refunding`, hoặc hoàn tiền lỗi quá 3 lần (vào dead-letter queue), lịch kẹt ở trạng thái đó cho đến khi phát lại thủ công bằng `npm run dlq:replay`.
+- **Tele:** nếu cả bác sĩ lẫn bệnh nhân đều không vào phòng thì tính là bệnh nhân vắng (không hoàn phí), bác sĩ không bị ghi vắng mặt.
+- Bác sĩ có lịch `confirmed` hoặc `in_progress` với bệnh nhân xem được toàn bộ bệnh án của bệnh nhân đó (kể cả của bác sĩ khác); mọi lần xem đều được ghi nhật ký.
 - **Outbox chưa cùng giao dịch với dữ liệu nghiệp vụ**: sự kiện được ghi vào collection `outbox` *sau* khi ghi dữ liệu, không trong cùng một giao dịch, vì MongoDB đơn lẻ không có giao dịch nhiều document (cần replica set). Rủi ro chỉ còn khi service chết đúng giữa hai lần ghi liên tiếp.
 - Sự kiện được giao **ít nhất một lần** (có thể trùng); các consumer xử lý idempotent (`insertIgnore`, `claim`). Chạy nhiều bản của cùng một service có thể gửi trùng outbox, vẫn an toàn vì consumer idempotent.
 - Chưa xử lý trong đợt này: quên/đổi mật khẩu, sửa hồ sơ, hủy kỳ nghỉ, hạn dùng đơn thuốc, `trust proxy` khi đặt sau reverse proxy, HTTPS và security headers, giới hạn số slot một bệnh nhân giữ cùng lúc, `license_no` duy nhất, bcrypt bản bất đồng bộ.

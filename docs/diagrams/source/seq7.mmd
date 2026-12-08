@@ -1,0 +1,24 @@
+sequenceDiagram
+  participant P as Bệnh nhân
+  participant GW as Gateway
+  participant SC as Scheduling
+  participant MQ as RabbitMQ
+  participant TL as Tele
+  participant RC as Records
+  participant NT as Notify
+  P->>GW: POST /appointments/{id}/reschedule (slotId mới)
+  GW->>SC: chuyển tiếp
+  SC->>SC: kiểm tra: lịch confirmed, cùng bác sĩ, không quá gần
+  SC->>SC: cập nhật có điều kiện: slot mới AVAILABLE + đúng version → BOOKED
+  alt slot mới đã bị người khác giữ
+    SC-->>P: 409 SLOT_TAKEN (lịch cũ giữ nguyên)
+  else giữ được slot mới
+    SC->>SC: confirmed → rescheduled
+    SC->>SC: nhả slot cũ → AVAILABLE
+    SC->>SC: rescheduled → confirmed (slot_id, ngày giờ, phí lấy theo slot mới)
+    SC-)MQ: appointment.rescheduled
+    SC-->>P: 200 lịch mới
+    MQ-)TL: cập nhật ngày giờ phòng
+    MQ-)RC: cập nhật bản sao lịch
+    MQ-)NT: thông báo bệnh nhân và bác sĩ, đặt lại nhắc 24h và 1h
+  end

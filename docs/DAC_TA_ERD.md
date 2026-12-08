@@ -71,7 +71,7 @@ Quan hệ: users 1-0..1 doctors (chỉ vai trò doctor); users 1-n doctor_status
 
 ![ERD Scheduling (scheduling_db)](diagrams/er_scheduling.png)
 
-Quan hệ: doctors_cache 1-n shifts, leaves; shifts 1-n slots; slots 1-0..1 appointments (qua slot_id và hold_appt); appointments 1-n appointment_log; doctors_cache 1-n coverage_alerts. patient_id, doctor_id là tham chiếu logic sang Identity.
+Quan hệ: doctors_cache 1-n shifts, leaves; shifts 1-n slots; slots 1-n appointments (qua slot_id; một slot được nhả rồi đặt lại sẽ có nhiều lịch theo thời gian, hold_appt trỏ lịch đang giữ); appointments 1-n appointment_log; doctors_cache 1-n coverage_alerts. patient_id, doctor_id là tham chiếu logic sang Identity.
 
 | Collection | Trường | Kiểu | Khóa / chỉ mục | Mô tả |
 |---|---|---|---|---|
@@ -114,6 +114,8 @@ Quan hệ: doctors_cache 1-n shifts, leaves; shifts 1-n slots; slots 1-0..1 appo
 | appointments | cancelled_by | string / null |  | PATIENT, DOCTOR hoặc SYSTEM |
 | appointments | refund_percent | int / null |  | 100, 50 hoặc 0 khi hủy |
 | appointments | released | bool |  | Slot đã được nhả hay chưa (tránh nhả hai lần) |
+| appointments | excused_at, excuse_reason, excuse_note | string / null |  | Bác sĩ báo bận đột xuất: thời điểm, lý do (EMERGENCY, SICK, FAMILY, OTHER), ghi chú tối đa 300 ký tự |
+| appointments | excuse_counted | bool |  | true khi hết lượt miễn (2 lần/30 ngày): tính như một lần vắng mặt, phát doctor.cancel_counted |
 | appointments | created_at | string (ISO) |  | Thời điểm đặt |
 | appointment_log | appointment_id | string | Chỉ mục, FK appointments.id | Lịch hẹn có chuyển trạng thái |
 | appointment_log | from_status, to_status | string |  | Trạng thái trước và sau (from_status = start khi tạo) |
@@ -212,11 +214,17 @@ Quan hệ: appts 1-0..1 records (qua appointment_id); records 1-0..1 prescriptio
 | outbox | sent_at | string (ISO) |  | Thời điểm được xác nhận; bản ghi đã gửi cũ hơn 1 ngày bị dọn mỗi giờ |
 | outbox | msg | object |  | Nội dung sự kiện { id, type, at, data } trong records_db |
 
-## 5. ERD Tele (tele_db) và Notify (notify_db)
+## 5. ERD Tele (tele_db)
 
-![ERD Tele (tele_db) và Notify (notify_db)](diagrams/er_tele_notify.png)
+![ERD Tele (tele_db)](diagrams/er_tele.png)
 
-Hai database độc lập, vẽ chung một hình. Tele có sessions và outbox. Notify: users 1-n notifications; reminders gắn lịch hẹn qua appointment_id. Mỗi database có một collection outbox riêng (tele_outbox và notify_outbox trong hình; tên thật là outbox).
+Tele có sessions và outbox, không có quan hệ khóa ngoại trong database (appointment_id, patient_id, doctor_id là tham chiếu logic).
+
+## 6. ERD Notify (notify_db)
+
+![ERD Notify (notify_db)](diagrams/er_notify.png)
+
+Notify: users 1-n notifications; reminders gắn lịch hẹn qua appointment_id (tham chiếu logic sang Scheduling, không có khóa ngoại). Collection `users` ở đây là bản sao tối thiểu (email, họ tên) từ sự kiện, khác với `users` của identity_db.
 
 | Collection | Trường | Kiểu | Khóa / chỉ mục | Mô tả |
 |---|---|---|---|---|

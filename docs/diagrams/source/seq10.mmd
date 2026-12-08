@@ -1,0 +1,28 @@
+sequenceDiagram
+  participant D as Bác sĩ
+  participant GW as Gateway
+  participant SC as Scheduling
+  participant MQ as RabbitMQ
+  participant BL as Billing
+  participant ID as Identity
+  participant NT as Notify
+  D->>GW: POST /appointments/{id}/doctor-cancel (lý do, ghi chú)
+  GW->>SC: chuyển tiếp
+  SC->>SC: kiểm tra lý do (EMERGENCY, SICK, FAMILY, OTHER), lịch của mình, chưa quá giờ hẹn
+  SC->>SC: đếm số lần báo bận trong 30 ngày
+  SC->>SC: hủy bởi DOCTOR, hoàn 100%, slot → BLOCKED
+  SC-)MQ: appointment.cancelled, refund.requested
+  MQ-)BL: hoàn tiền 100% (Saga như luồng hủy)
+  MQ-)NT: báo bệnh nhân lịch bị hủy và được hoàn tiền
+  alt còn lượt miễn (dưới 2 lần trong 30 ngày)
+    SC-->>D: 200 excused = true, freeLeft
+  else hết lượt miễn
+    SC-)MQ: doctor.cancel_counted
+    SC-->>D: 200 countedAsAbsence = true
+    MQ-)ID: ghi vắng mặt (duy nhất theo lịch)
+    opt đủ 3 lần vắng trong 30 ngày
+      ID->>ID: active → suspended (ABSENCE), hạn 7 ngày
+      ID-)MQ: doctor.suspended
+      MQ-)SC: khóa slot trống, hủy các lịch sắp tới và hoàn tiền
+    end
+  end

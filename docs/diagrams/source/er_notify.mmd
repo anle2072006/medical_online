@@ -1,0 +1,40 @@
+erDiagram
+  users ||--o{ notifications : "user_id"
+  users {
+    string id PK "bản sao từ sự kiện user.*"
+    string email
+    string full_name
+  }
+  notifications {
+    string id PK
+    string user_id FK
+    string event_type
+    string title
+    string body
+    string channel "email"
+    string status "PENDING SENT FAILED SKIPPED"
+    int retry_count
+    bool read
+    bool inapp
+    string created_at
+  }
+  reminders {
+    string appointment_id UK "tham chiếu Scheduling"
+    string patient_id
+    string doctor_id
+    string doctor_name
+    string date
+    string start
+    bool sent24
+    bool sent1
+    bool active
+  }
+  outbox {
+    string id PK "= id sự kiện"
+    long seq "thứ tự gửi"
+    bool sent "đã được broker xác nhận"
+    int attempts
+    string created_at
+    string sent_at
+    object msg "id, type, at, data"
+  }

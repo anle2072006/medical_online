@@ -33,7 +33,8 @@ digraph G {
   {rank=same; mq; mock; smtp; jitsi;}
   mq -> mock [style=invis]; mock -> smtp [style=invis]; smtp -> jitsi [style=invis];
   identity -> mock [label="REST /verify", constraint=false, color="#C9A227", penwidth=1.2];
-  billing -> mock [label="REST /vnpay/*  ⇄  webhook IPN", constraint=false, color="#C9A227", penwidth=1.2];
+  billing -> mock [label="REST /vnpay/* ⇄ /internal/otp, IPN", constraint=false, color="#C9A227", penwidth=1.2, dir=both];
+  identity -> scheduling [label="REST future-count", constraint=false, color="#C9A227", penwidth=1.2];
   notify -> smtp [label="email", constraint=false, color="#C9A227"];
   tele -> jitsi [label="đường dẫn phòng", constraint=false, color="#C9A227", style=dotted];
   {rank=same; prom; graf; ngrok; net;}

@@ -26,7 +26,10 @@ digraph G {
   user -> mq [label="UI 15673", style=dotted];
   user -> mg [label="27030 (seed, Compass)", style=dotted];
   user -> ext [style=dotted];
-  gw -> mk [style=dotted];
+  gw -> mk [label="/ext/* (trang VNPay giả lập)", fontsize=9, style=dotted];
+  id -> mk [label="REST /verify", fontsize=9, style=dotted];
+  bl -> mk [label="REST /vnpay/* ⇄ /internal/otp, IPN", fontsize=9, style=dotted, dir=both];
+  id -> sc [label="REST future-count", fontsize=9, style=dotted];
   ext2 [label="Internet: ngrok cloud\nhttps://....ngrok-free.app", fillcolor="white", color="#7B4BA8"];
   pr -> gw [label="GET /metrics mỗi 15 giây\ntới cả 8 service", fontsize=9, style=dashed, color="#4E9A2F"];
   pr -> mq [label="15692", fontsize=9, style=dashed, color="#4E9A2F"];

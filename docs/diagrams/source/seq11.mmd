@@ -1,0 +1,25 @@
+sequenceDiagram
+  participant U as Người dùng
+  participant GW as Gateway
+  participant ID as Identity
+  U->>GW: POST /login (email, mật khẩu)
+  GW->>GW: giới hạn 20 lần/phút/IP
+  GW->>ID: chuyển tiếp
+  ID->>ID: so khớp bcrypt, email đã xác minh, bác sĩ chưa bị đóng tài khoản
+  ID->>ID: lưu refresh token (chỉ SHA-256, hạn 7 ngày) thuộc một family mới
+  ID-->>U: access token 15 phút + refresh token
+  Note over U,GW: access token hết hạn, API trả 401
+  U->>GW: POST /refresh (refresh token)
+  GW->>ID: chuyển tiếp
+  ID->>ID: đánh dấu token đã dùng (claim nguyên tử, revoked = true)
+  alt token không hợp lệ, đã dùng hoặc hết hạn
+    ID->>ID: nếu token đã dùng: thu hồi cả family
+    ID-->>U: 401 INVALID_REFRESH, đăng nhập lại
+  else hợp lệ
+    ID->>ID: cấp refresh token mới cùng family (xoay vòng)
+    ID-->>U: access token mới + refresh token mới
+  end
+  U->>GW: POST /logout (refresh token)
+  GW->>ID: chuyển tiếp
+  ID->>ID: thu hồi cả family của phiên
+  ID-->>U: 200 ok (luôn trả ok)

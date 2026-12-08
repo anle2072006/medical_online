@@ -1,0 +1,32 @@
+sequenceDiagram
+  participant P as Bệnh nhân
+  participant VP as VNPay (giả lập)
+  participant BL as Billing
+  participant MQ as RabbitMQ
+  participant SC as Scheduling
+  participant NT as Notify
+  P->>VP: bấm "thanh toán thất bại"
+  VP->>BL: webhook IPN status 99 (chữ ký HMAC)
+  BL->>BL: payment → FAILED, hóa đơn → FAILED
+  BL-)MQ: payment.failed
+  MQ-)SC: payment.failed
+  SC->>SC: pending → failed, retry_count + 1
+  MQ-)NT: thông báo thanh toán chưa thành công
+  alt retry_count < 3 và còn trong 15 phút giữ chỗ
+    P->>SC: POST /appointments/{id}/retry-payment
+    SC->>SC: failed → pending
+    SC-)MQ: payment.retry_requested
+    MQ-)BL: hóa đơn FAILED, tạo giao dịch mới (txnRef -n)
+    BL->>VP: tạo giao dịch, nhận payUrl mới
+  else hết 3 lượt hoặc hết hạn giữ chỗ (job 5 giây)
+    SC->>SC: slot HELD → AVAILABLE, lịch → failed (OUT_OF_RETRIES hoặc HOLD_EXPIRED)
+    SC-)MQ: appointment.failed
+    MQ-)BL: hóa đơn → VOID
+    MQ-)NT: thông báo giữ chỗ đã hết hạn
+    opt thanh toán thành công đến muộn sau khi slot đã được nhả
+      VP->>BL: webhook IPN status 00
+      BL-)MQ: payment.completed
+      MQ-)SC: failed → refunding (hoàn 100%, LATE_PAYMENT)
+      SC-)MQ: refund.requested
+    end
+  end

@@ -16,18 +16,14 @@ digraph G {
   UC22 [label="UC22\nPhát hiện vắng mặt", fillcolor="#FFF6D6", color="#C9A227"];
   UC23 [label="UC23\nKiểm tra giấy phép\nđịnh kỳ", fillcolor="#FFF6D6", color="#C9A227"];
   UC26 [label="UC26\nXem nhật ký truy cập"];
+  UC32 [label="UC32\nCảnh báo thiếu giờ tối thiểu", fillcolor="#FFF6D6", color="#C9A227"];
+  UC34 [label="UC34\nBắt đầu/kết thúc kỳ nghỉ", fillcolor="#FFF6D6", color="#C9A227"];
  }
  subgraph cluster_s { label="Actor phụ"; style="rounded"; color="#5b8f95"; node [shape=box, style="filled", fillcolor="#F4FBFC", color="#5b8f95"];
   S3 [label="S3 Doctor Verification"];
   S6 [label="S6 Email SMTP"];
-  S7 [label="S7 Notification"];
   S8 [label="S8 Jitsi Meet"];
-  S9 [label="S9 Event Bus"];
-  S12 [label="S12 FHIR Mapper"];
-  S13 [label="S13 Audit Logger"];
-  S14 [label="S14 Drug Catalog"];
   S15 [label="S15 Google Maps"];
-  S16 [label="S16 Trình duyệt/máy in"];
  }
  subgraph cluster_o { label="Actor offstage"; style="rounded,dashed"; color="#999999"; node [shape=box, style="dashed", color="#777777"];
   O2 [label="O2 Nhà thuốc"];
@@ -43,21 +39,15 @@ digraph G {
  P3 -> UC15;
  P3 -> UC22;
  P3 -> UC23;
- UC15 -> S7;
  UC15 -> S6;
  UC17 -> S8;
- UC18 -> S12;
- UC18 -> S13;
- UC18 -> S14;
- UC19 -> S12;
- UC20 -> S13;
  UC21 -> S15;
- UC21 -> S16;
- UC22 -> S9;
  UC23 -> S3;
- UC26 -> S13;
  O2 -> UC21 [style=dashed, color="#999999"];
  O4 -> UC23 [style=dashed, color="#999999"];
  UC21 -> UC19 [style=dashed, arrowhead=open, label="«extend»", constraint=false];
- UC18 -> UC17 [style=dashed, arrowhead=open, label="«extend»", constraint=false];
+ P3 -> UC32;
+ P3 -> UC34;
+ UC32 -> S6;
+ UC17 -> UC18 [style=dashed, arrowhead=open, label="«include»", constraint=false];
 }

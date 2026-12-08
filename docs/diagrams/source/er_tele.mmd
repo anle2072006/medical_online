@@ -1,0 +1,21 @@
+erDiagram
+  sessions {
+    string appointment_id UK "tham chiếu Scheduling"
+    string room "sina-clinic-uuid"
+    string patient_id
+    string doctor_id
+    string date
+    string start
+    string status "SCHEDULED LIVE ENDED MISSED CANCELLED"
+    string doctor_joined_at
+    string patient_joined_at
+  }
+  outbox {
+    string id PK "= id sự kiện"
+    long seq "thứ tự gửi"
+    bool sent "đã được broker xác nhận"
+    int attempts
+    string created_at
+    string sent_at
+    object msg "id, type, at, data"
+  }

@@ -36,3 +36,10 @@ Ký hiệu: XONG = đã làm và đã kiểm tra bằng `node --check` hoặc un
 Báo cáo (C1 đến C10, D1 phần nội dung), slide 14 trang (D2), kịch bản demo và 20 câu hỏi bảo vệ (D3, D4) nằm ngoài thư mục repo cùng gói này; sơ đồ nguồn nằm ở `docs/diagrams/`. D5 (kiểm tra máy sạch) chưa làm, xem Phụ lục C của báo cáo.
 
 **Lưu ý:** tài liệu bàn giao thiếu mục 4 đến 9 (bảng use case, đặc tả, sơ đồ tham khảo, ADR, câu hỏi). Danh sách 26 use case được dựng lại từ code; chỉ giữ cố định UC16 = webhook VNPay như mục 3 yêu cầu. Cần đối chiếu với bản gốc của chủ dự án nếu có.
+
+## Cập nhật 08/12/2026: rà soát diagram và tài liệu cho khớp code (không đổi code)
+XONG: sửa diagram, ERD và tài liệu theo đúng hành vi code hiện có.
+- Sơ đồ: seq4 (nhánh hủy 0% giữ hóa đơn PAID), seq6 (cả hai vắng tính là bệnh nhân vắng), ER scheduling (slots 1-n appointments, thêm field báo bận), st_slot, st_appt, arch, deploy; tách ER tele và notify; use case bỏ các "actor" thực chất là thành phần nội bộ (Gateway, Event Bus, Rule Engine, Slot Lock...), thêm UC27 đến UC34; bỏ `usecase.png` (không có nguồn, thay bằng uc_a, uc_b, uc_c); thêm seq7 đến seq11 (đổi lịch, thanh toán lỗi, nghỉ phép, báo bận, đăng nhập/refresh).
+- Tài liệu: giờ tối thiểu 30 giờ/tuần (trước ghi nhầm 8), số unit test 54, bổ sung luật giờ tối thiểu và báo bận vào README, ghi vào mục Hạn chế các điểm code chưa xử lý.
+CHUA SỬA (lỗi trong code, chỉ được ghi vào Hạn chế): webhook chưa đối chiếu số tiền; đổi lịch sang slot khác phí làm hóa đơn lệch; saga hoàn tiền chưa có job đối soát.
+CHUA LAM: đổi mật khẩu Gmail cũ (A7), `npm audit` (A3), kiểm tra máy sạch (D5), giao diện điện thoại (B12), đặc tả use case, sequence diagram cho kiểm tra giấy phép định kỳ và nhắc lịch.

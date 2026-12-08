@@ -20,7 +20,8 @@ sequenceDiagram
     BL->>VP: POST /vnpay/refund
     alt VNPay lỗi
       VP--xBL: lỗi
-      BL->>MQ: bus thử lại tối đa 3 lần, quá hạn vào dead-letter queue
+      BL-)MQ: bus thử lại tối đa 3 lần, quá hạn vào dead-letter queue
+      Note over SC: lịch giữ ở refunding, cần phát lại thủ công (npm run dlq:replay)
     else thành công
       VP-->>BL: refundRef
       BL->>BL: ghi refunds, hóa đơn → REFUNDED
@@ -29,7 +30,10 @@ sequenceDiagram
       SC->>SC: refunding → refunded
       MQ-)NT: email thông báo đã hoàn tiền
     end
-  else chưa thanh toán hoặc 0%
+  else chưa thanh toán
     MQ-)BL: appointment.cancelled (paid=false) → hóa đơn VOID
     MQ-)NT: thông báo hủy
+  else đã thanh toán nhưng hủy trong 2 giờ cuối (0%)
+    MQ-)BL: appointment.cancelled (paid=true) → hóa đơn giữ PAID, không hoàn
+    MQ-)NT: thông báo không được hoàn phí
   end

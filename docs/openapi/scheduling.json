@@ -324,7 +324,7 @@
     },
     "/api/scheduling/shifts/summary": {
       "get": {
-        "summary": "So gio ca da duyet moi tuan so voi muc toi thieu 8 gio, va so bac si co ca trong he thong",
+        "summary": "So gio ca da duyet moi tuan so voi muc toi thieu 30 gio, va so bac si co ca trong he thong",
         "tags": [
           "Scheduling Service"
         ],

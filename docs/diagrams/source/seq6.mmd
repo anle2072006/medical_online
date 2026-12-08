@@ -7,7 +7,7 @@ sequenceDiagram
   participant NT as Notify
   TL->>TL: phiên SCHEDULED quá 15 phút kể từ giờ hẹn
   TL->>TL: claim SCHEDULED → MISSED (chỉ một lần)
-  alt bác sĩ chưa vào phòng
+  alt bác sĩ chưa vào, bệnh nhân đã vào phòng
     TL-)MQ: doctor.absent
     MQ-)SC: hủy lịch bởi DOCTOR, hoàn 100%, slot → BLOCKED
     SC-)MQ: appointment.cancelled, refund.requested
@@ -20,8 +20,9 @@ sequenceDiagram
       MQ-)SC: khóa slot trống, hủy các lịch sắp tới và hoàn tiền
     end
     MQ-)NT: báo bệnh nhân được hoàn 100%
-  else bác sĩ đã vào, bệnh nhân vắng
+  else bệnh nhân chưa vào (bác sĩ đã vào, hoặc cả hai đều vắng)
     TL-)MQ: patient.no_show
     MQ-)SC: confirmed → no_show, slot → DONE (không hoàn phí)
     MQ-)NT: báo bệnh nhân đã vắng buổi khám
+    Note over TL,NT: cả hai cùng vắng thì tính là bệnh nhân vắng: bác sĩ không bị ghi vắng mặt
   end
