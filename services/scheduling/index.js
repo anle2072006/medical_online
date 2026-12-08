@@ -5,8 +5,9 @@ const C = require('../../common');
 const R = require('../../common/rules');
 const { CONFIG, uid, nowIso, ymd, addDays, toMin, fromMin, localDate, HttpError, wrap, auth, internalOnly, log } = C;
 
-let bus, doctorsCache, shifts, leaves, slots, appts, apptLog, coverageAlerts;
+let bus, doctorsCache, shifts, leaves, slots, appts, apptLog, coverageAlerts, coverageWeeks;
 const MIN_DOCTORS = Number(process.env.MIN_DOCTORS_PER_WEEK || 3); // he thong can it nhat so bac si co ca trong tuan
+const prevWeek = (wk) => { const d = new Date(`${wk}T00:00:00`); d.setDate(d.getDate() - 7); return ymd(d); };
 const weekKey = (d = new Date()) => { const x = new Date(d); x.setDate(x.getDate() - ((x.getDay() + 6) % 7)); return ymd(x); }; // ngay thu 2 cua tuan
 const SLOT_OPTIONS = [15, 20, 30, 45];
 const ACTIVE_APPT = ['pending', 'confirmed', 'in_progress', 'failed', 'rescheduled'];
@@ -93,8 +94,9 @@ async function main() {
     appointments: [[{ id: 1 }, { unique: true }], [{ patient_id: 1 }], [{ doctor_id: 1 }], [{ status: 1, expires_at: 1 }]],
     appointment_log: [[{ appointment_id: 1 }]],
     coverage_alerts: [[{ key: 1 }, { unique: true }]],
+    coverage_weeks: [[{ key: 1 }, { unique: true }], [{ settled: 1, week: 1 }]],
   });
-  doctorsCache = db.col('doctors_cache'); shifts = db.col('shifts'); leaves = db.col('leaves'); slots = db.col('slots'); appts = db.col('appointments'); apptLog = db.col('appointment_log'); coverageAlerts = db.col('coverage_alerts');
+  doctorsCache = db.col('doctors_cache'); shifts = db.col('shifts'); leaves = db.col('leaves'); slots = db.col('slots'); appts = db.col('appointments'); apptLog = db.col('appointment_log'); coverageAlerts = db.col('coverage_alerts'); coverageWeeks = db.col('coverage_weeks');
   bus = await C.connectBus('scheduling', db);
   const app = C.createApp('scheduling');
 
@@ -124,8 +126,7 @@ async function main() {
   app.post('/shifts', auth('doctor'), wrap(async (req, res) => {
     const b = req.body || {};
     b.weekday = Number(b.weekday); b.slotMinutes = Number(b.slotMinutes); b.fee = Number(b.fee);
-    if (!R.validWeekday(b.weekday) || !R.validTime(b.startTime) || !R.validTime(b.endTime) || !SLOT_OPTIONS.includes(b.slotMinutes) || !R.validDate(b.startDate) || !Number.isFinite(b.fee) || b.fee <= 0 || b.fee > 10000000)
-      throw new HttpError(400, 'INVALID_SHIFT', 'Thông tin ca chưa hợp lệ.');
+    if (!R.validWeekday(b.weekday) || !R.validTime(b.startTime) || !R.validTime(b.endTime) || !SLOT_OPTIONS.includes(b.slotMinutes) || !R.validDate(b.startDate) || !Number.isFinite(b.fee) || b.fee <= 0 || b.fee > 10000000)      throw new HttpError(400, 'INVALID_SHIFT', 'Thông tin ca chưa hợp lệ.');
     const id = uid();
     await shifts.insert({ id, doctor_id: req.user.id, weekday: b.weekday, start_time: b.startTime, end_time: b.endTime, slot_minutes: b.slotMinutes, fee: b.fee, start_date: b.startDate, status: 'SUBMITTED', reject_code: null, created_at: nowIso() });
     const code = await checkShiftRules(req.user.id, b);
@@ -162,7 +163,9 @@ async function main() {
   const coverage = async () => R.coverageReport({ doctors: await doctorsCache.all({ status: 'active' }), shifts: await shifts.all({ status: 'APPROVED' }), minDoctors: MIN_DOCTORS });
   app.get('/shifts/summary', auth('doctor'), wrap(async (req, res) => {
     const minutes = R.weeklyMinutes(await shifts.all({ doctor_id: req.user.id, status: 'APPROVED' })); const rep = await coverage();
-    res.json({ weeklyHours: Math.round(minutes / 6) / 10, minHours: R.MIN_WEEKLY_MIN / 60, ok: minutes >= R.MIN_WEEKLY_MIN, system: { doctorsWithShifts: rep.working, minDoctors: MIN_DOCTORS, ok: rep.enoughDoctors } });
+    const last = (await coverageWeeks.all({ doctor_id: req.user.id, settled: true }, { sort: { week: -1 }, limit: 1 }))[0];
+    const lowWeeksInRow = last && last.under && !last.penalized ? last.strikes : 0;
+    res.json({ weeklyHours: Math.round(minutes / 6) / 10, minHours: R.MIN_WEEKLY_MIN / 60, ok: minutes >= R.MIN_WEEKLY_MIN, lowWeeksInRow, suspendAfter: R.LOW_HOURS_SUSPEND_AFTER, system: { doctorsWithShifts: rep.working, minDoctors: MIN_DOCTORS, ok: rep.enoughDoctors } });
   }));
   C.metrics.gauge('doctors_active_with_shifts', 'So bac si active co it nhat mot ca da duyet', async () => (await coverage()).working);
   C.metrics.gauge('doctors_below_min_hours', 'So bac si active chua du gio ca toi thieu moi tuan', async () => (await coverage()).under.length);
@@ -322,6 +325,18 @@ async function main() {
   const coverageCheck = async () => {
     const rep = await coverage(); const wk = weekKey();
     if (!rep.enoughDoctors) log('scheduling', `canh bao: tuan nay chi co ${rep.working}/${MIN_DOCTORS} bac si co ca`);
+    // Ghi so gio hien tai cua tuan nay cho tung bac si active (chua chot). Tuan qua di moi duoc chot o buoc ben duoi.
+    for (const r of rep.rows) await coverageWeeks.upsert({ key: `${r.doctorId}:${wk}`, settled: false }, { minutes: r.minutes, under: r.minutes < R.MIN_WEEKLY_MIN }, { doctor_id: r.doctorId, week: wk, strikes: 0, penalized: false });
+    // Chot cac tuan da qua: dem so tuan lien tiep thieu gio roi nhac / canh cao / tam khoa. `claim` bao dam moi tuan chi chot mot lan.
+    for (const w of await coverageWeeks.all({ settled: false, week: { $lt: wk } }, { sort: { week: 1 } })) {
+      const prev = await coverageWeeks.get({ key: `${w.doctor_id}:${prevWeek(w.week)}` });
+      const strikes = w.under ? (prev && prev.under && !prev.penalized ? prev.strikes : 0) + 1 : 0;
+      const level = R.lowHoursPenalty(strikes);
+      if (!(await coverageWeeks.claim({ key: w.key, settled: false }, { $set: { settled: true, strikes, penalized: level === 'SUSPEND' } }))) continue;
+      const ev = { doctorId: w.doctor_id, minutes: w.minutes, minMinutes: R.MIN_WEEKLY_MIN, strikes };
+      if (level === 'WARN') bus.publish('doctor.low_hours_warning', ev);
+      if (level === 'SUSPEND') bus.publish('doctor.low_hours_suspend', ev);
+    }
     for (const r of rep.under) if (await coverageAlerts.insertIgnore({ key: `${r.doctorId}:${wk}`, doctor_id: r.doctorId, week: wk, at: nowIso() })) bus.publish('doctor.low_hours', { doctorId: r.doctorId, minutes: r.minutes, minMinutes: R.MIN_WEEKLY_MIN });
   };
   setTimeout(() => coverageCheck().catch((e) => log('scheduling', 'job gio toi thieu loi:', e.message)), 20000).unref();
