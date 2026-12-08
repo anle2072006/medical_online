@@ -26,13 +26,8 @@ const SERVICES = {
     { m: 'GET', p: '/shifts/mine', auth: 'doctor', sum: 'Ca da dang ky cua toi' },
     { m: 'DELETE', p: '/shifts/:id', auth: 'doctor', sum: 'Huy ca (chi khi chua co lich dat)', err: [E('NOT_FOUND', 404), E('HAS_BOOKINGS', 409)] },
     { m: 'POST', p: '/leaves', auth: 'doctor', sum: 'Xin nghi phep (tu duyet); huy hang loat va hoan tien lich bi anh huong', body: { fromDate: 'YYYY-MM-DD', toDate: 'YYYY-MM-DD' }, err: [E('INVALID_LEAVE', 400), E('LEAVE_OVERLAP', 409), E('DOCTOR_NOT_VERIFIED', 403)] },
-<<<<<<< HEAD
-    { m: 'GET', p: '/leaves/mine', auth: 'doctor', sum: 'Ky nghi cua toi' }, 
-    { m: 'GET', p: '/shifts/summary', auth: 'doctor', sum: 'So gio ca da duyet moi tuan so voi muc toi thieu 30 gio, va so bac si co ca trong he thong', res: '200 { weeklyHours, minHours, ok, system: { doctorsWithShifts, minDoctors, ok } }' },
-=======
     { m: 'GET', p: '/leaves/mine', auth: 'doctor', sum: 'Ky nghi cua toi' },
     { m: 'GET', p: '/shifts/summary', auth: 'doctor', sum: 'So gio ca da duyet moi tuan so voi muc toi thieu 30 gio, va so bac si co ca trong he thong', res: '200 { weeklyHours, minHours, ok, lowWeeksInRow, suspendAfter, system: { doctorsWithShifts, minDoctors, ok } }' },
->>>>>>> f2b2140e302a14a7b4bec3c3284abb391df8bc11
     { m: 'POST', p: '/appointments/:id/doctor-cancel', auth: 'doctor', sum: 'Bac si bao ban dot xuat: huy lich, hoan 100%. 2 lan dau trong 30 ngay duoc mien, tu lan 3 tinh nhu vang mat', body: { reason: 'EMERGENCY|SICK|FAMILY|OTHER', note: 'string?(<=300)' }, res: '200 { ok, excused, countedAsAbsence, freeLeft }', err: [E('INVALID_REASON', 400), E('NOT_FOUND', 404), E('CANNOT_CANCEL', 409), E('ALREADY_STARTED', 409)] },
     { m: 'POST', p: '/appointments', auth: 'patient', sum: 'Dat lich: giu slot 15 phut bang optimistic locking, khoi tao thanh toan', body: { slotId: 'string' }, res: '201 lich hen status=pending', err: [E('SLOT_NOT_FOUND', 404), E('TOO_SOON', 409), E('TOO_FAR', 409), E('PATIENT_CLASH', 409), E('SLOT_TAKEN', 409)] },
     { m: 'GET', p: '/appointments/mine', auth: 'any', sum: 'Lich hen cua toi (phan trang ?page=&limit=, header X-Total-Count)' },
@@ -100,11 +95,8 @@ const EVENTS = [
   ['prescription.collected', 'records', [], 'Benh nhan da nhan thuoc'],
   ['patient.no_show', 'tele', ['scheduling', 'records', 'notify'], 'Benh nhan vang mat: lich no_show, khong hoan phi'],
   ['doctor.low_hours', 'scheduling', ['notify'], 'Bac si chua du 30 gio ca da duyet trong tuan: nhac dang ky them (moi tuan mot lan)'],
-<<<<<<< HEAD
-=======
   ['doctor.low_hours_warning', 'scheduling', ['notify'], 'Bac si thieu gio ca 2 tuan lien tiep: canh cao, tuan thu 3 thieu nua se bi tam khoa'],
   ['doctor.low_hours_suspend', 'scheduling', ['identity'], 'Bac si thieu gio ca 3 tuan lien tiep: tam khoa 7 ngay (identity phat doctor.suspended)'],
->>>>>>> f2b2140e302a14a7b4bec3c3284abb391df8bc11
   ['doctor.cancel_counted', 'scheduling', ['identity'], 'Bac si bao ban dot xuat qua so luot mien tru: tinh nhu mot lan vang mat'],
   ['doctor.absent', 'tele', ['scheduling', 'identity', 'notify'], 'Bac si vang mat qua 15 phut: huy, hoan 100%, dem vang mat'],
 ];
