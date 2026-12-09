@@ -27,14 +27,13 @@
 | GET | /doctors | any | Bac si con lich trong, loc theo ?specialty=, kem slot gan nhat va gia |
 | GET | /doctors/me/work-state | doctor | Trang thai lam viec hien tai: AVAILABLE, IN_CONSULTATION, OFF_DUTY |
 | GET | /doctors/:id/slots | any | Slot AVAILABLE sap toi cua mot bac si |
-| POST | /shifts | doctor | Dang ky ca; he thong tu duyet theo 5 luat |
-| GET | /shifts/mine | doctor | Ca da dang ky cua toi |
-| DELETE | /shifts/:id | doctor | Huy ca (chi khi chua co lich dat) |
+| GET | /availability | any | Khung gio con trong cua mot chuyen khoa (gop cac bac si): benh nhan chon chuyen khoa + gio, he thong chon bac si luc dat |
+| GET | /shifts/mine | doctor | Lich lam cua toi do he thong xep (tu tuan nay tro di); bac si khong tu dang ky ca |
 | POST | /leaves | doctor | Xin nghi phep (tu duyet); huy hang loat va hoan tien lich bi anh huong |
 | GET | /leaves/mine | doctor | Ky nghi cua toi |
-| GET | /shifts/summary | doctor | So gio ca da duyet moi tuan so voi muc toi thieu 30 gio, va so bac si co ca trong he thong |
-| POST | /appointments/:id/doctor-cancel | doctor | Bac si bao ban dot xuat: huy lich, hoan 100%. 2 lan dau trong 30 ngay duoc mien, tu lan 3 tinh nhu vang mat |
-| POST | /appointments | patient | Dat lich: giu slot 15 phut bang optimistic locking, khoi tao thanh toan |
+| GET | /shifts/summary | doctor | So gio ca da xep moi tuan (tuan nay va cac tuan ke tiep) so voi muc toi thieu 30 gio |
+| POST | /appointments/:id/doctor-cancel | doctor | Bac si bao ban dot xuat: he thong chuyen lich sang bac si khac cung chuyen khoa dang ranh; het nguoi moi huy va hoan 100%. 2 lan dau trong 30 ngay duoc mien, tu lan 3 tinh nhu vang mat |
+| POST | /appointments | patient | Dat lich: chon chuyen khoa + ngay + gio, he thong chon bac si (it lich nhat), giu slot 15 phut bang optimistic locking, khoi tao thanh toan |
 | GET | /appointments/mine | any | Lich hen cua toi (phan trang ?page=&limit=, header X-Total-Count) |
 | GET | /appointments/:id | any | Chi tiet lich hen kem nhat ky FSM va ty le hoan tien neu huy luc nay |
 | POST | /appointments/:id/cancel | patient | Huy lich: hoan 100% (>=24h), 50% (2-24h), 0% (<2h); Saga hoan tien |
@@ -86,13 +85,13 @@
 | doctor.registered | identity | identity, notify | Bac si xac minh email xong: bat dau xac thuc giay phep |
 | doctor.verified | identity | scheduling, notify | Giay phep hop le: ho so active |
 | doctor.rejected | identity | notify | Giay phep khong hop le: ho so rejected |
-| doctor.suspended | identity | scheduling, notify | Tam khoa (het han giay phep hoac vang 3 lan): khoa slot, huy lich |
+| doctor.suspended | identity | scheduling, notify | Tam khoa (het han giay phep hoac vang 3 lan): khoa slot, chuyen lich sang bac si khac hoac huy va hoan tien |
 | doctor.reactivated | identity | scheduling, notify | Het khoa: mo lai slot |
 | doctor.deactivated | identity | scheduling, notify | Dong tai khoan (thu hoi giay phep hoac bac si tu dong) |
 | doctor.on_leave | identity | scheduling | Bac si bat dau nghi phep |
 | doctor.returned | identity | scheduling | Bac si het nghi phep: sinh lai slot |
-| shift.approved | scheduling | scheduling | Ca duoc duyet: sinh slot 30 ngay |
-| leave.approved | scheduling | scheduling, notify | Nghi phep duoc duyet: khoa slot, huy lich bi anh huong |
+| roster.published | scheduling | notify | He thong vua xep ca moi cho bac si (tuan nay hoac tuan ke tiep) |
+| leave.approved | scheduling | scheduling, notify | Nghi phep duoc duyet: huy ca trong ky nghi, khoa slot, chuyen lich da dat sang bac si khac (het nguoi moi huy), xep bu ca |
 | doctor.leave_started | scheduling | identity | Ky nghi bat dau: ho so chuyen on_leave |
 | doctor.leave_ended | scheduling | identity | Ky nghi ket thuc: ho so ve active |
 | appointment.requested | scheduling | billing | Dat lich: tao hoa don va giao dich VNPay |
@@ -111,8 +110,6 @@
 | prescription.issued | records | notify | Da phat hanh don thuoc dien tu |
 | prescription.collected | records | - | Benh nhan da nhan thuoc |
 | patient.no_show | tele | scheduling, records, notify | Benh nhan vang mat: lich no_show, khong hoan phi |
-| doctor.low_hours | scheduling | notify | Bac si chua du 30 gio ca da duyet trong tuan: nhac dang ky them (moi tuan mot lan) |
-| doctor.low_hours_warning | scheduling | notify | Bac si thieu gio ca 2 tuan lien tiep: canh cao, tuan thu 3 thieu nua se bi tam khoa |
-| doctor.low_hours_suspend | scheduling | identity | Bac si thieu gio ca 3 tuan lien tiep: tam khoa 7 ngay (identity phat doctor.suspended) |
+| appointment.reassigned | scheduling | records, tele, notify | Bac si bao ban, nghi phep hoac bi khoa: lich da thanh toan duoc chuyen sang bac si khac cung chuyen khoa, cung gio |
 | doctor.cancel_counted | scheduling | identity | Bac si bao ban dot xuat qua so luot mien tru: tinh nhu mot lan vang mat |
 | doctor.absent | tele | scheduling, identity, notify | Bac si vang mat qua 15 phut: huy, hoan 100%, dem vang mat |

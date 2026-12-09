@@ -3,7 +3,7 @@
   "info": {
     "title": "SINA Clinic - Scheduling Service",
     "version": "1.0.0",
-    "description": "Ca lam viec (tu duyet 5 luat), slot, nghi phep, dat/huy/doi lich, FSM lich hen. Moi loi tra ve dang { error: MA_LOI, message }."
+    "description": "He thong tu xep ca theo tuan (khung co dinh, toi thieu 30 gio), slot, nghi phep, dat lich theo chuyen khoa + gio (he thong chon bac si), huy/doi lich, FSM lich hen. Moi loi tra ve dang { error: MA_LOI, message }."
   },
   "servers": [
     {
@@ -104,29 +104,20 @@
         "description": "Vai tro: moi nguoi dung da dang nhap."
       }
     },
-    "/api/scheduling/shifts": {
-      "post": {
-        "summary": "Dang ky ca; he thong tu duyet theo 5 luat",
+    "/api/scheduling/availability": {
+      "get": {
+        "summary": "Khung gio con trong cua mot chuyen khoa (gop cac bac si): benh nhan chon chuyen khoa + gio, he thong chon bac si luc dat",
         "tags": [
           "Scheduling Service"
         ],
-        "operationId": "post_scheduling__shifts",
+        "operationId": "get_scheduling__availability",
         "parameters": [],
         "responses": {
           "200": {
-            "description": "201 { id, status: APPROVED|REJECTED, rejectCode? }"
-          },
-          "201": {
-            "description": "201 { id, status: APPROVED|REJECTED, rejectCode? }"
-          },
-          "400": {
-            "description": "INVALID_SHIFT"
+            "description": "200 [{ date, start, endTime, fee, left }]"
           },
           "401": {
             "description": "UNAUTHORIZED"
-          },
-          "403": {
-            "description": "FORBIDDEN"
           }
         },
         "security": [
@@ -134,7 +125,7 @@
             "bearerAuth": []
           }
         ],
-        "description": "Vai tro: doctor.",
+        "description": "Vai tro: moi nguoi dung da dang nhap.",
         "requestBody": {
           "required": true,
           "content": {
@@ -142,29 +133,9 @@
               "schema": {
                 "type": "object",
                 "properties": {
-                  "weekday": {
+                  "specialty": {
                     "type": "string",
-                    "description": "0..6"
-                  },
-                  "startTime": {
-                    "type": "string",
-                    "description": "HH:MM"
-                  },
-                  "endTime": {
-                    "type": "string",
-                    "description": "HH:MM"
-                  },
-                  "slotMinutes": {
-                    "type": "string",
-                    "description": "15|20|30|45"
-                  },
-                  "fee": {
-                    "type": "string",
-                    "description": "number(1..10000000)"
-                  },
-                  "startDate": {
-                    "type": "string",
-                    "description": "YYYY-MM-DD"
+                    "description": "string (query ?specialty=)"
                   }
                 }
               }
@@ -175,7 +146,7 @@
     },
     "/api/scheduling/shifts/mine": {
       "get": {
-        "summary": "Ca da dang ky cua toi",
+        "summary": "Lich lam cua toi do he thong xep (tu tuan nay tro di); bac si khong tu dang ky ca",
         "tags": [
           "Scheduling Service"
         ],
@@ -183,55 +154,13 @@
         "parameters": [],
         "responses": {
           "200": {
-            "description": "Thanh cong"
+            "description": "200 [{ id, date, weekday, template: SANG|CHIEU, startTime, endTime, slotMinutes, fee, status, booked }]"
           },
           "401": {
             "description": "UNAUTHORIZED"
           },
           "403": {
             "description": "FORBIDDEN"
-          }
-        },
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ],
-        "description": "Vai tro: doctor."
-      }
-    },
-    "/api/scheduling/shifts/{id}": {
-      "delete": {
-        "summary": "Huy ca (chi khi chua co lich dat)",
-        "tags": [
-          "Scheduling Service"
-        ],
-        "operationId": "delete_scheduling__shifts_id",
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Thanh cong"
-          },
-          "401": {
-            "description": "UNAUTHORIZED"
-          },
-          "403": {
-            "description": "FORBIDDEN"
-          },
-          "404": {
-            "description": "NOT_FOUND"
-          },
-          "409": {
-            "description": "HAS_BOOKINGS"
           }
         },
         "security": [
@@ -324,7 +253,7 @@
     },
     "/api/scheduling/shifts/summary": {
       "get": {
-        "summary": "So gio ca da duyet moi tuan so voi muc toi thieu 30 gio, va so bac si co ca trong he thong",
+        "summary": "So gio ca da xep moi tuan (tuan nay va cac tuan ke tiep) so voi muc toi thieu 30 gio",
         "tags": [
           "Scheduling Service"
         ],
@@ -332,7 +261,7 @@
         "parameters": [],
         "responses": {
           "200": {
-            "description": "200 { weeklyHours, minHours, ok, lowWeeksInRow, suspendAfter, system: { doctorsWithShifts, minDoctors, ok } }"
+            "description": "200 { minHours, weeks: [{ weekStart, shifts, hours, ok, current }] }"
           },
           "401": {
             "description": "UNAUTHORIZED"
@@ -351,7 +280,7 @@
     },
     "/api/scheduling/appointments/{id}/doctor-cancel": {
       "post": {
-        "summary": "Bac si bao ban dot xuat: huy lich, hoan 100%. 2 lan dau trong 30 ngay duoc mien, tu lan 3 tinh nhu vang mat",
+        "summary": "Bac si bao ban dot xuat: he thong chuyen lich sang bac si khac cung chuyen khoa dang ranh; het nguoi moi huy va hoan 100%. 2 lan dau trong 30 ngay duoc mien, tu lan 3 tinh nhu vang mat",
         "tags": [
           "Scheduling Service"
         ],
@@ -368,7 +297,7 @@
         ],
         "responses": {
           "200": {
-            "description": "200 { ok, excused, countedAsAbsence, freeLeft }"
+            "description": "200 { ok, reassigned, excused, countedAsAbsence, freeLeft }"
           },
           "400": {
             "description": "INVALID_REASON"
@@ -416,7 +345,7 @@
     },
     "/api/scheduling/appointments": {
       "post": {
-        "summary": "Dat lich: giu slot 15 phut bang optimistic locking, khoi tao thanh toan",
+        "summary": "Dat lich: chon chuyen khoa + ngay + gio, he thong chon bac si (it lich nhat), giu slot 15 phut bang optimistic locking, khoi tao thanh toan",
         "tags": [
           "Scheduling Service"
         ],
@@ -428,6 +357,9 @@
           },
           "201": {
             "description": "201 lich hen status=pending"
+          },
+          "400": {
+            "description": "INVALID_FIELD"
           },
           "401": {
             "description": "UNAUTHORIZED"
@@ -455,9 +387,21 @@
               "schema": {
                 "type": "object",
                 "properties": {
-                  "slotId": {
+                  "specialty": {
                     "type": "string",
                     "description": "string"
+                  },
+                  "date": {
+                    "type": "string",
+                    "description": "YYYY-MM-DD"
+                  },
+                  "start": {
+                    "type": "string",
+                    "description": "HH:MM"
+                  },
+                  "slotId": {
+                    "type": "string",
+                    "description": "string? (thay cho 3 truong tren, dung de kiem thu mot slot cu the)"
                   }
                 }
               }

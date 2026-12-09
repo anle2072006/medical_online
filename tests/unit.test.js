@@ -228,30 +228,79 @@ test('metrics: /metrics an khi yeu cau di qua proxy (x-forwarded-for); middlewar
   assert.match(t, /http_request_duration_seconds_count\{service="demo2",method="GET",route="\/api\/:service\/\*"\} 1/);
 });
 
-// ----- Gio lam toi thieu moi tuan & bao ban dot xuat -----
+// ----- He thong tu xep ca theo tuan, chon bac si, bao ban dot xuat -----
 const sh = (doctor_id, start_time, end_time, status = 'APPROVED') => ({ doctor_id, start_time, end_time, status });
-const fullWeek = (id) => ['08:00', '08:00', '08:00', '08:00'].map((t) => sh(id, t, '16:00')); // 4 ca x 8 gio = 32 gio >= 30 gio
 test('weeklyMinutes: chi cong ca APPROVED', () => {
   assert.equal(R.weeklyMinutes([sh('a', '08:00', '12:00'), sh('a', '13:00', '17:00'), sh('a', '18:00', '19:00', 'REJECTED'), sh('a', '09:00', '10:00', 'CANCELLED')]), 480);
 });
-test('coverageReport: bac si duoi 30 gio bi dua vao danh sach thieu gio, du 30 gio thi khong', () => {
-  const rep = R.coverageReport({ doctors: [{ id: 'a' }, { id: 'b' }, { id: 'c' }], shifts: [...fullWeek('a'), sh('b', '08:00', '12:00'), sh('b', '13:00', '16:30', 'CANCELLED')], minDoctors: 2 });
-  assert.deepEqual(rep.under.map((r) => r.doctorId).sort(), ['b', 'c']);
-  assert.equal(rep.working, 2);
-  assert.equal(rep.enoughDoctors, true);
+const WEEK = '2030-01-07'; // thu Hai
+const NOW0 = new Date('2030-01-01T00:00:00').getTime(); // truoc tuan xep ca hon 24 gio
+const asExisting = (list) => list.map((x) => ({ doctor_id: x.doctorId, specialty: x.specialty, date: x.date, template: x.template, status: 'APPROVED' }));
+const minutesOf = (list, id) => list.filter((x) => x.doctorId === id).reduce((m, x) => m + (R.SHIFT_TEMPLATES.find((t) => t.key === x.template) ? 240 : 0), 0);
+test('khung ca co dinh 4 gio, 8 ca = 32 gio >= 30 gio toi thieu', () => {
+  assert.equal(R.TARGET_BLOCKS, 8);
+  assert.ok(R.TARGET_BLOCKS * 240 >= R.MIN_WEEKLY_MIN);
 });
-test('coverageReport: he thong khong du bac si co ca', () => {
-  const rep = R.coverageReport({ doctors: [{ id: 'a' }, { id: 'b' }, { id: 'c' }], shifts: [...fullWeek('a')], minDoctors: 3 });
-  assert.equal(rep.working, 1); assert.equal(rep.enoughDoctors, false);
-  assert.equal(R.coverageReport({ doctors: [], shifts: [], minDoctors: 1 }).enoughDoctors, false);
+test('buildRoster: moi bac si duoc xep du 8 ca (32 gio), khong trung ca, toi da 8 gio moi ngay, trong gio hoat dong', () => {
+  const r = R.buildRoster({ weekStart: WEEK, doctors: [{ id: 'a', specialty: 'X' }, { id: 'b', specialty: 'X' }, { id: 'c', specialty: 'Y' }], now: NOW0 });
+  for (const id of ['a', 'b', 'c']) {
+    const mine = r.filter((x) => x.doctorId === id);
+    assert.equal(mine.length, 8); assert.ok(minutesOf(r, id) >= R.MIN_WEEKLY_MIN);
+    assert.equal(new Set(mine.map((x) => `${x.date}|${x.template}`)).size, 8);
+    const perDay = {}; mine.forEach((x) => { perDay[x.date] = (perDay[x.date] || 0) + 240; });
+    assert.ok(Object.values(perDay).every((m) => m <= 480));
+    assert.ok(mine.every((x) => x.startTime >= '07:00' && x.endTime <= '20:00' && x.weekday >= 1 && x.weekday <= 6));
+  }
+});
+test('buildRoster: hai bac si cung chuyen khoa phu deu ca, moi khung deu co it nhat mot nguoi', () => {
+  const r = R.buildRoster({ weekStart: WEEK, doctors: [{ id: 'a', specialty: 'X' }, { id: 'b', specialty: 'X' }], now: NOW0 });
+  const cover = {}; r.forEach((x) => { const k = `${x.date}|${x.template}`; cover[k] = (cover[k] || 0) + 1; });
+  assert.equal(Object.keys(cover).length, 12);              // 6 ngay x 2 khung deu co nguoi truc
+  assert.ok(Object.values(cover).every((n) => n >= 1 && n <= 2));
+});
+test('buildRoster: chay lai tren ket qua da co thi khong xep them (on dinh)', () => {
+  const docs = [{ id: 'a', specialty: 'X' }, { id: 'b', specialty: 'X' }];
+  const r = R.buildRoster({ weekStart: WEEK, doctors: docs, now: NOW0 });
+  assert.equal(R.buildRoster({ weekStart: WEEK, doctors: docs, existing: asExisting(r), now: NOW0 }).length, 0);
+});
+test('buildRoster: bac si moi vao giua tuan chi duoc bo sung phan con thieu', () => {
+  const first = R.buildRoster({ weekStart: WEEK, doctors: [{ id: 'a', specialty: 'X' }], now: NOW0 });
+  const more = R.buildRoster({ weekStart: WEEK, doctors: [{ id: 'a', specialty: 'X' }, { id: 'b', specialty: 'X' }], existing: asExisting(first), now: NOW0 });
+  assert.equal(more.filter((x) => x.doctorId === 'a').length, 0);
+  assert.equal(more.filter((x) => x.doctorId === 'b').length, 8);
+});
+test('buildRoster: khong xep vao ngay nghi phep', () => {
+  const r = R.buildRoster({ weekStart: WEEK, doctors: [{ id: 'a', specialty: 'X' }], leaves: [{ doctor_id: 'a', from_date: '2030-01-07', to_date: '2030-01-09' }], now: NOW0 });
+  assert.ok(r.every((x) => x.date > '2030-01-09'));
+  assert.equal(r.length, 6);                                 // chi con Thu Nam den Thu Bay: 3 ngay x 2 ca
+});
+test('buildRoster: nghi ca tuan thi khong xep, ca bat dau trong vong 24 gio cung khong xep', () => {
+  assert.equal(R.buildRoster({ weekStart: WEEK, doctors: [{ id: 'a', specialty: 'X' }], leaves: [{ doctor_id: 'a', from_date: '2030-01-07', to_date: '2030-01-12' }], now: NOW0 }).length, 0);
+  const now = new Date('2030-01-07T07:00:00').getTime();    // Thu Hai 07:00: ca sang Thu Hai (08:00) con chua toi 24 gio, ca chieu Thu Hai cung vay
+  const r = R.buildRoster({ weekStart: WEEK, doctors: [{ id: 'a', specialty: 'X' }], now });
+  assert.ok(!r.some((x) => x.date === '2030-01-07'));
+  assert.equal(r.length, 8);                                 // van du 8 ca tu cac ngay con lai
+});
+test('buildRoster: dem ca da co, chi bo sung cho du muc tieu', () => {
+  const ex = [{ doctor_id: 'a', specialty: 'X', date: '2030-01-07', template: 'SANG', status: 'APPROVED' }, { doctor_id: 'a', specialty: 'X', date: '2030-01-08', template: 'SANG', status: 'CANCELLED' }];
+  const r = R.buildRoster({ weekStart: WEEK, doctors: [{ id: 'a', specialty: 'X' }], existing: ex, now: NOW0 });
+  assert.equal(r.length, 7);                                 // ca CANCELLED khong tinh
+});
+test('feeFor: phi theo chuyen khoa, chuyen khoa la dung muc mac dinh', () => {
+  assert.equal(R.feeFor('Tim mạch'), 300000); assert.equal(R.feeFor('Khoa la'), R.DEFAULT_FEE);
+});
+test('rosterWeeks / mondayOf: tuan bat dau vao thu Hai', () => {
+  assert.equal(R.mondayOf(new Date('2026-12-06T10:00:00')), '2026-11-30');      // Chu nhat thuoc tuan truoc
+  assert.equal(R.mondayOf(new Date('2026-12-07T00:00:00')), '2026-12-07');
+  assert.deepEqual(R.rosterWeeks(new Date('2026-12-09T10:00:00'), 3), ['2026-12-07', '2026-12-14', '2026-12-21']);
+});
+test('rankDoctors: bac si it lich nhat trong ngay duoc chon truoc, hoa thi theo id', () => {
+  const c = [{ id: '1', doctor_id: 'b' }, { id: '2', doctor_id: 'a' }, { id: '3', doctor_id: 'c' }];
+  assert.deepEqual(R.rankDoctors(c, new Map([['a', 3], ['b', 1], ['c', 1]])).map((s) => s.doctor_id), ['b', 'c', 'a']);
+  assert.deepEqual(R.rankDoctors(c).map((s) => s.doctor_id), ['a', 'b', 'c']);
 });
 test('excuseDecision: 2 lan dau duoc mien, tu lan 3 tinh la vang', () => {
   assert.equal(R.excuseDecision(0), 'EXCUSED'); assert.equal(R.excuseDecision(1), 'EXCUSED');
   assert.equal(R.excuseDecision(2), 'COUNTED'); assert.equal(R.excuseDecision(5), 'COUNTED');
 });
 test('ly do bao ban hop le', () => { assert.deepEqual(R.EXCUSE_REASONS, ['EMERGENCY', 'SICK', 'FAMILY', 'OTHER']); });
-test('lowHoursPenalty: tuan 1 nhac, tuan 2 canh cao, tuan 3 tro di tam khoa', () => {
-  assert.equal(R.lowHoursPenalty(0), 'NONE'); assert.equal(R.lowHoursPenalty(1), 'REMIND');
-  assert.equal(R.lowHoursPenalty(2), 'WARN'); assert.equal(R.lowHoursPenalty(3), 'SUSPEND'); assert.equal(R.lowHoursPenalty(7), 'SUSPEND');
-  assert.equal(R.LOW_HOURS_SUSPEND_AFTER, 3); assert.equal(R.LOW_HOURS_SUSPEND_DAYS, 7);
-});

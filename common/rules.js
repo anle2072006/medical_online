@@ -40,30 +40,76 @@ function checkShiftRules({ doctorStatus, shift, sameDay = [], now = Date.now() }
   return null;
 }
 
-// ----- Gio lam toi thieu moi tuan va bao ban dot xuat co ly do chinh dang -----
-// Ca lam la ca lap lai hang tuan nen tong gio cac ca APPROVED chinh la so gio lam moi tuan cua bac si.
-const MIN_WEEKLY_MIN = 1800;                              // moi bac si active: it nhat 30 gio ca da duyet moi tuan
+// ----- Xep ca tu dong theo tuan (he thong giao ca, bac si chi xem lich) -----
+// Khung ca co dinh, moi ca 4 gio nen mot ngay toi da 2 ca = 8 gio (khop luat 4). Thu Hai den Thu Bay.
+const MIN_WEEKLY_MIN = 1800;                              // moi bac si duoc xep it nhat 30 gio moi tuan
+const SHIFT_TEMPLATES = [{ key: 'SANG', start: '08:00', end: '12:00' }, { key: 'CHIEU', start: '13:00', end: '17:00' }];
+const ROSTER_WEEKDAYS = [1, 2, 3, 4, 5, 6];
+const SLOT_MINUTES = 30;
+const BLOCK_MIN = toMin(SHIFT_TEMPLATES[0].end) - toMin(SHIFT_TEMPLATES[0].start);
+const TARGET_BLOCKS = Math.ceil(MIN_WEEKLY_MIN / BLOCK_MIN);   // 8 ca = 32 gio moi tuan
+// Phi kham do he thong quy dinh theo chuyen khoa (benh nhan khong chon bac si nen khong the moi bac si mot gia).
+const DEFAULT_FEE = 200000;
+const FEE_BY_SPECIALTY = { 'Nội tổng quát': 200000, 'Nhi khoa': 220000, 'Da liễu': 220000, 'Tim mạch': 300000, 'Tai mũi họng': 220000, 'Thần kinh': 300000, 'Mắt': 250000, 'Răng hàm mặt': 250000 };
+const feeFor = (specialty) => FEE_BY_SPECIALTY[specialty] || DEFAULT_FEE;
+const shiftMinutes = (s) => toMin(s.end_time) - toMin(s.start_time);
+const weeklyMinutes = (shifts) => shifts.filter((s) => s.status === 'APPROVED').reduce((m, s) => m + shiftMinutes(s), 0);
+const addDaysStr = (date, n) => { const d = new Date(`${date}T00:00:00`); d.setDate(d.getDate() + n); return ymd(d); };
+const mondayOf = (d = new Date()) => { const x = new Date(d); x.setHours(0, 0, 0, 0); x.setDate(x.getDate() - ((x.getDay() + 6) % 7)); return ymd(x); };
+const rosterWeeks = (now = new Date(), n = 3) => [...Array(n)].map((_, i) => addDaysStr(mondayOf(now), 7 * i));
+const blockKey = (date, tpl) => `${date}|${tpl}`;
+
+// Tinh cac ca CAN THEM de moi bac si active du TARGET_BLOCKS ca trong tuan `weekStart` (ngay thu Hai).
+//  doctors:  [{ id, specialty }] bac si active;  existing: ca APPROVED da co trong tuan [{ doctor_id, specialty, date, template }];
+//  leaves:   [{ doctor_id, from_date, to_date }] ky nghi da duyet; now/leadMs: chi xep ca bat dau sau it nhat 24 gio.
+// Moi ung vien deu di qua checkShiftRules (5 luat) nhu mot ca bac si tu dang ky. Chon ca it nguoi nhat cua chuyen khoa truoc,
+// roi tranh don nhieu ca vao mot ngay. Ham thuan tuy va on dinh: chay lai voi ket qua da co thi tra ve mang rong.
+function buildRoster({ weekStart, doctors, leaves = [], existing = [], now = Date.now(), leadMs = MIN_LEAD_MS, target = TARGET_BLOCKS }) {
+  const days = ROSTER_WEEKDAYS.map((wd) => addDaysStr(weekStart, (wd + 6) % 7));
+  const blocks = [];
+  for (const date of days) for (const t of SHIFT_TEMPLATES) blocks.push({ date, tpl: t.key, start: t.start, end: t.end, key: blockKey(date, t.key), idx: blocks.length, startAt: localDate(date, t.start).getTime(), weekday: new Date(`${date}T00:00:00`).getDay() });
+  const tplOf = (k) => SHIFT_TEMPLATES.find((t) => t.key === k);
+  const ex = existing.filter((s) => (s.status || 'APPROVED') === 'APPROVED' && days.includes(s.date));
+  const bySpec = new Map();
+  for (const d of [...doctors].sort((a, b) => (a.id < b.id ? -1 : 1))) { if (!bySpec.has(d.specialty)) bySpec.set(d.specialty, []); bySpec.get(d.specialty).push(d); }
+  const out = [];
+  for (const [spec, docs] of bySpec) {
+    const cover = new Map(blocks.map((b) => [b.key, 0]));
+    for (const s of ex) if (s.specialty === spec) cover.set(blockKey(s.date, s.template), (cover.get(blockKey(s.date, s.template)) || 0) + 1);
+    docs.forEach((doc, di) => {
+      const have = new Set(); const dayCnt = new Map(); const dayShifts = new Map();
+      const addMine = (date, tpl) => { have.add(blockKey(date, tpl)); dayCnt.set(date, (dayCnt.get(date) || 0) + 1); const t = tplOf(tpl); dayShifts.set(date, [...(dayShifts.get(date) || []), { start_time: t.start, end_time: t.end }]); };
+      for (const s of ex) if (s.doctor_id === doc.id) addMine(s.date, s.template);
+      const myLeaves = leaves.filter((l) => l.doctor_id === doc.id);
+      for (let need = target - have.size; need > 0; need--) {
+        let best = null; let bestScore = null;
+        for (const b of blocks) {
+          if (have.has(b.key) || b.startAt - now < leadMs) continue;
+          if (myLeaves.some((l) => b.date >= l.from_date && b.date <= l.to_date)) continue;
+          if (checkShiftRules({ doctorStatus: 'active', shift: { weekday: b.weekday, startTime: b.start, endTime: b.end, startDate: b.date }, sameDay: dayShifts.get(b.date) || [], now: 0 })) continue;
+          const score = [cover.get(b.key) || 0, dayCnt.get(b.date) || 0, (b.idx + di * 5) % blocks.length];
+          if (!best || score[0] < bestScore[0] || (score[0] === bestScore[0] && (score[1] < bestScore[1] || (score[1] === bestScore[1] && score[2] < bestScore[2])))) { best = b; bestScore = score; }
+        }
+        if (!best) break;
+        addMine(best.date, best.tpl); cover.set(best.key, (cover.get(best.key) || 0) + 1);
+        out.push({ doctorId: doc.id, specialty: spec, date: best.date, template: best.tpl, weekday: best.weekday, startTime: best.start, endTime: best.end });
+      }
+    });
+  }
+  return out;
+}
+
+// Chon bac si cho benh nhan khi khong tu chon: it lich nhat trong ngay duoc xet truoc, hoa thi theo id cho on dinh.
+// cands: cac slot AVAILABLE cung gio cua cac bac si cung chuyen khoa; load: Map doctor_id -> so lich trong ngay.
+const rankDoctors = (cands, load = new Map()) => [...cands].sort((a, b) => (load.get(a.doctor_id) || 0) - (load.get(b.doctor_id) || 0) || (a.doctor_id < b.doctor_id ? -1 : a.doctor_id > b.doctor_id ? 1 : 0));
+
+// ----- Bao ban dot xuat co ly do chinh dang -----
 const EXCUSE_LIMIT = 2;                                   // so lan bao ban dot xuat duoc mien trong cua so duoi day
 const EXCUSE_WINDOW_DAYS = 30;
 const EXCUSE_REASONS = ['EMERGENCY', 'SICK', 'FAMILY', 'OTHER'];
-const shiftMinutes = (s) => toMin(s.end_time) - toMin(s.start_time);
-const weeklyMinutes = (shifts) => shifts.filter((s) => s.status === 'APPROVED').reduce((m, s) => m + shiftMinutes(s), 0);
-// doctors: cac bac si active [{ id }]; shifts: ca cua ho (chi tinh APPROVED).
-// Tra ve: bac si nao chua du gio, so bac si co it nhat mot ca, va he thong co du `minDoctors` bac si co ca hay chua.
-function coverageReport({ doctors, shifts, minMinutes = MIN_WEEKLY_MIN, minDoctors = 1 }) {
-  const per = new Map();
-  for (const s of shifts) if (s.status === 'APPROVED') per.set(s.doctor_id, (per.get(s.doctor_id) || 0) + shiftMinutes(s));
-  const rows = doctors.map((d) => ({ doctorId: d.id, minutes: per.get(d.id) || 0 }));
-  const working = rows.filter((r) => r.minutes > 0).length;
-  return { rows, under: rows.filter((r) => r.minutes < minMinutes), working, minDoctors, enoughDoctors: working >= minDoctors };
-}
-// Bao ban dot xuat: `priorExcused` lan da bao trong cua so 30 ngay. Du luot mien thi EXCUSED (khong tinh vang);
-// het luot van duoc huy va hoan 100% cho benh nhan nhung tinh nhu mot lan vang (COUNTED).
+// `priorExcused` lan da bao trong cua so 30 ngay. Du luot mien thi EXCUSED (khong tinh vang);
+// het luot van duoc huy hoac chuyen lich va hoan tien cho benh nhan nhung tinh nhu mot lan vang (COUNTED).
 const excuseDecision = (priorExcused, limit = EXCUSE_LIMIT) => (priorExcused < limit ? 'EXCUSED' : 'COUNTED');
-// Phat khi thieu gio toi thieu: `strikes` = so tuan LIEN TIEP thieu gio (tinh ca tuan vua chot).
-// Tuan 1 nhac nho, tuan 2 canh cao, tuan 3 tam khoa 7 ngay (khong nhan lich moi; sau 7 ngay tu mo lai, dem lai tu dau).
-const LOW_HOURS_SUSPEND_AFTER = 3, LOW_HOURS_SUSPEND_DAYS = 7;
-const lowHoursPenalty = (strikes) => (strikes >= LOW_HOURS_SUSPEND_AFTER ? 'SUSPEND' : strikes === 2 ? 'WARN' : strikes === 1 ? 'REMIND' : 'NONE');
 
 // ----- Ty le hoan tien khi huy: >=24h: 100%, tu 2h den duoi 24h: 50%, duoi 2h: 0% -----
 function refundPercent(startAtMs, now = Date.now()) {
@@ -94,5 +140,5 @@ async function holdSlot(slots, slot, apptId) {
 }
 
 module.exports = { REJECT, validWeekday, validTime, validDate, firstOccurrence, checkShiftRules, refundPercent, refundAmount, APPT_FSM, canTransition, TERMINAL, holdSlot,
-  MIN_WEEKLY_MIN, EXCUSE_LIMIT, EXCUSE_WINDOW_DAYS, EXCUSE_REASONS, weeklyMinutes, coverageReport, excuseDecision,
-  LOW_HOURS_SUSPEND_AFTER, LOW_HOURS_SUSPEND_DAYS, lowHoursPenalty };
+  MIN_WEEKLY_MIN, SHIFT_TEMPLATES, ROSTER_WEEKDAYS, SLOT_MINUTES, TARGET_BLOCKS, FEE_BY_SPECIALTY, DEFAULT_FEE, feeFor, weeklyMinutes, addDaysStr, mondayOf, rosterWeeks, blockKey, buildRoster, rankDoctors,
+  EXCUSE_LIMIT, EXCUSE_WINDOW_DAYS, EXCUSE_REASONS, excuseDecision };

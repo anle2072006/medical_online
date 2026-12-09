@@ -2,13 +2,9 @@
 /* Man hinh bac si, gom so do flow state (FSM) cua ho so bac si. */
 
 const WORK_LABEL = { OFF_DUTY: 'Ngoài ca', AVAILABLE: 'Đang trong ca, rảnh', IN_CONSULTATION: 'Đang khám' };
-const WEEKDAYS = [[1, 'Thứ Hai'], [2, 'Thứ Ba'], [3, 'Thứ Tư'], [4, 'Thứ Năm'], [5, 'Thứ Sáu'], [6, 'Thứ Bảy'], [0, 'Chủ nhật']];
 const STATE_HINT = { registered: 'Đã gửi số giấy phép', verifying: 'Đang kiểm tra giấy phép', active: 'Được nhận lịch', rejected: 'Giấy phép chưa hợp lệ', on_leave: 'Đang nghỉ phép', suspended: 'Tạm khóa tự động', deactivated: 'Tài khoản đã đóng' };
 const STATE_TONE = { registered: 'warn', verifying: 'warn', active: '', on_leave: 'warn', rejected: 'bad', suspended: 'bad', deactivated: 'bad' };
 const statusBadge = (st) => `<span class="statusbadge ${STATE_TONE[st] || ''}"><i></i><b>${esc(DOC_LABEL[st] || st)}</b><span>${esc(STATE_HINT[st] || '')}</span></span>`;
-const timeOptions = (sel) => { const o = []; for (let m = 5 * 60; m <= 22 * 60; m += 15) { const h = Math.floor(m / 60), mm = m % 60; const v = `${pad2(h)}:${pad2(mm)}`; o.push(`<option value="${v}" ${v === sel ? 'selected' : ''}>${pad2(h % 12 || 12)}:${pad2(mm)} ${h < 12 ? 'AM' : 'PM'}</option>`); } return o.join(''); };
-const ampm = (v) => { const h = Number(v.slice(0, 2)); return `${pad2(h % 12 || 12)}:${v.slice(3)} ${h < 12 ? 'AM' : 'PM'}`; };
-const SHIFT_LABEL = { APPROVED: 'Đã duyệt', REJECTED: 'Bị từ chối', CANCELLED: 'Đã hủy', SUBMITTED: 'Đang kiểm tra' };
 
 // So do FSM ho so bac si; trang thai hien tai duoc to dam.
 function doctorFsmSvg(cur) {
@@ -44,28 +40,20 @@ ${await notifCard()}</div>`;
 };
 
 VIEWS.doctor.shifts = async (el) => {
-  const defStart = ymd(new Date(Date.now() + 2 * 864e5));
-  let result = '';
   const draw = async () => {
-    const shifts = await api('/scheduling/shifts/mine'); const sm = await api('/scheduling/shifts/summary').catch(() => null);
-    el.innerHTML = `<h2 class="pagetitle">Ca làm việc</h2><div class="grid"><div class="card c4"><h3>Đăng ký ca (tự động duyệt)</h3>${result}<form id="f">
-<label class="field"><span>Thứ trong tuần</span><select name="weekday">${WEEKDAYS.map(([v, t]) => `<option value="${v}">${t}</option>`).join('')}</select></label>
-<div class="row2"><label class="field"><span>Bắt đầu</span><select name="startTime">${timeOptions('08:00')}</select></label><label class="field"><span>Kết thúc</span><select name="endTime">${timeOptions('11:30')}</select></label></div>
-<div class="row2"><label class="field"><span>Mỗi lượt khám</span><select name="slotMinutes"><option>15</option><option>20</option><option selected>30</option><option>45</option></select></label><label class="field"><span>Phí khám (đ)</span><input type="number" name="fee" value="200000" step="10000" required></label></div>
-<label class="field"><span>Áp dụng từ ngày</span><input type="date" name="startDate" value="${defStart}" required></label><button class="btn" style="width:100%">Gửi đăng ký ca</button></form>
-<p style="color:var(--muted);margin-top:12px;font-size:12.5px">Hệ thống tự kiểm tra 5 luật: bác sĩ đã được xác thực, ca trong giờ 07:00 đến 20:00, không trùng ca khác, tối đa 8 giờ mỗi ngày, đăng ký trước ít nhất 24 giờ. Đạt thì duyệt ngay, không đạt thì từ chối kèm mã lý do.</p></div>
-<div class="card c8"><h3>Các ca đã đăng ký</h3>${sm ? `<div class="${sm.ok ? 'ok' : 'err'}" style="margin-bottom:10px">Giờ ca đã duyệt mỗi tuần: <b>${sm.weeklyHours}/${sm.minHours} giờ</b>${sm.ok ? '' : '. Bạn chưa đủ giờ tối thiểu, hãy đăng ký thêm ca.'} ${sm.lowWeeksInRow ? ` Bạn đã thiếu giờ ${sm.lowWeeksInRow} tuần liên tiếp; thiếu ${sm.suspendAfter} tuần liên tiếp hồ sơ sẽ bị tạm khóa 7 ngày.` : ''} Hệ thống hiện có ${sm.system.doctorsWithShifts} bác sĩ có ca (cần ít nhất ${sm.system.minDoctors}).</div>` : ''}${shifts.length ? `<div class="scroll"><table class="tbl"><tr><th>Thứ</th><th>Giờ</th><th>Mỗi lượt</th><th>Phí</th><th>Từ ngày</th><th>Trạng thái</th><th></th></tr>${shifts.map((s) => `<tr><td>${WD[s.weekday]}</td><td>${ampm(s.startTime)} - ${ampm(s.endTime)}</td><td>${s.slotMinutes} phút</td><td>${money(s.fee)}</td><td>${dmy(s.startDate)}</td><td><span class="badge ${s.status === 'APPROVED' ? '' : s.status === 'REJECTED' ? 'bad' : 'gray'}">${SHIFT_LABEL[s.status]}</span>${s.message ? `<br><small style="color:var(--bad)">${esc(s.message)}</small>` : ''}</td><td>${s.status === 'APPROVED' ? `<button class="btn sm danger" data-del="${s.id}">Hủy ca</button>` : ''}</td></tr>`).join('')}</table></div>` : '<div class="empty">Bạn chưa đăng ký ca nào. Sau khi ca được duyệt, hệ thống tự sinh khung giờ cho 30 ngày tới.</div>'}</div></div>`;
-    $('#f').onsubmit = async (ev) => {
-      ev.preventDefault(); const f = Object.fromEntries(new FormData(ev.target));
-      try {
-        const r = await api('/scheduling/shifts', { method: 'POST', body: f });
-        result = r.status === 'APPROVED' ? '<div class="ok">Ca đã được duyệt tự động. Hệ thống đang sinh khung giờ cho 30 ngày tới.</div>' : `<div class="err">Ca bị từ chối: ${esc(r.message)} (${esc(r.rejectCode)})</div>`;
-        draw();
-      } catch (e) { fail(e); }
+    const [shifts, sm] = await Promise.all([api('/scheduling/shifts/mine'), api('/scheduling/shifts/summary').catch(() => null)]);
+    const TPL = [['SANG', 'Sáng', '08:00 - 12:00'], ['CHIEU', 'Chiều', '13:00 - 17:00']];
+    const dayOf = (w, i) => { const [y, m, d] = w.split('-').map(Number); return new Date(y, m - 1, d + i); };
+    const week = (w) => {
+      const days = [0, 1, 2, 3, 4, 5].map((i) => dayOf(w.weekStart, i));
+      const cell = (d, t) => { const s = shifts.find((x) => x.date === ymd(d) && x.template === t); return s ? `<span class="badge">Có ca${s.booked ? ` &middot; ${s.booked} lịch` : ''}</span>` : '<span style="color:var(--muted)">-</span>'; };
+      return `<div class="card c12"><h3>Tuần ${dmy(ymd(days[0])).slice(0, 5)} đến ${dmy(ymd(days[5])).slice(0, 5)}${w.current ? ' (tuần này)' : ''} <span class="sp"></span><span class="badge ${w.current || w.ok ? '' : 'bad'}">${w.hours}/${sm.minHours} giờ</span></h3>
+<div class="scroll"><table class="tbl"><tr><th>Khung giờ</th>${days.map((d) => `<th>${WD[d.getDay()]} ${dmy(ymd(d)).slice(0, 5)}</th>`).join('')}</tr>${TPL.map(([k, name, hours]) => `<tr><td><b>${name}</b><br><small style="color:var(--muted)">${hours}</small></td>${days.map((d) => `<td>${cell(d, k)}</td>`).join('')}</tr>`).join('')}</table></div>${w.current ? '<p style="color:var(--muted);margin-top:8px;font-size:12.5px">Tuần này chỉ tính các ca còn lại, không tính các ca bắt đầu trong vòng 24 giờ tới.</p>' : w.ok ? '' : '<div class="err" style="margin-top:8px">Tuần này chưa đủ giờ tối thiểu (ví dụ do bạn có ngày nghỉ phép).</div>'}</div>`;
     };
-    $$('[data-del]', el).forEach((b) => (b.onclick = async () => { try { await api(`/scheduling/shifts/${b.dataset.del}`, { method: 'DELETE' }); toast('Đã hủy ca.'); draw(); } catch (e) { fail(e); } }));
+    el.innerHTML = `<h2 class="pagetitle">Ca làm việc</h2><div class="banner">Hệ thống tự xếp ca cho bạn mỗi tuần, tối thiểu ${sm ? sm.minHours : 30} giờ. Bạn không cần đăng ký, chỉ cần xem lịch làm của mình. Có việc cần nghỉ thì dùng mục Nghỉ phép; có việc đột xuất với một lịch hẹn thì bấm Báo bận ở mục Lịch hẹn.</div>
+<div class="grid">${sm ? sm.weeks.map(week).join('') : ''}<div class="card c12"><small style="color:var(--muted)">Khung ca cố định: Sáng 08:00 - 12:00, Chiều 13:00 - 17:00, từ Thứ Hai đến Thứ Bảy. Mỗi lượt khám 30 phút. Ca được xếp trước cho tuần này và 2 tuần kế tiếp, bác sĩ nhận thông báo mỗi khi có ca mới.</small></div></div>`;
   };
-  await draw();
+  await draw(); every(8000, () => draw().catch(() => {}));
 };
 
 VIEWS.doctor.leaves = async (el) => {
@@ -100,11 +88,11 @@ VIEWS.doctor.appointments = async (el) => {
     modal(`<h2>Hồ sơ của ${esc(a.patientName)}</h2><p style="color:var(--muted);margin-bottom:10px">Lượt xem này được ghi vào nhật ký truy cập mà bệnh nhân có thể xem.</p>${recs.length ? recs.map((r) => `<div class="sum" style="margin-bottom:10px"><div><span>${dmy(r.date)}</span><b>BS. ${esc(r.doctorName)}</b></div><div><span>Triệu chứng</span><b>${esc(r.symptoms)}</b></div><div><span>Chẩn đoán</span><b>${esc(r.diagnosis)}</b></div></div>`).join('') : '<div class="empty">Bệnh nhân chưa có bệnh án.</div>'}`);
   };
   const busyDlg = (a) => {
-    const m = modal(`<h2>Báo bận đột xuất</h2><p style="color:var(--muted);margin-bottom:10px">Lịch với ${esc(a.patientName)} lúc ${a.start} ngày ${dmy(a.date)} sẽ bị hủy và bệnh nhân được hoàn 100%. Mỗi 30 ngày bạn có 2 lần báo bận được miễn tính vắng mặt; từ lần thứ 3 vẫn hủy được nhưng tính như một lần vắng.</p><form id="bf"><label class="field"><span>Lý do</span><select name="reason"><option value="EMERGENCY">Việc khẩn cấp</option><option value="SICK">Ốm</option><option value="FAMILY">Việc gia đình</option><option value="OTHER">Lý do khác</option></select></label><label class="field"><span>Ghi chú (không bắt buộc)</span><input name="note" maxlength="300"></label><div class="foot"><button type="button" class="btn out" id="x">Đóng</button><button class="btn">Xác nhận hủy</button></div></form>`);
+    const m = modal(`<h2>Báo bận đột xuất</h2><p style="color:var(--muted);margin-bottom:10px">Lịch với ${esc(a.patientName)} lúc ${a.start} ngày ${dmy(a.date)} sẽ được chuyển sang bác sĩ khác cùng chuyên khoa đang rảnh vào giờ đó. Nếu không có ai rảnh, lịch bị hủy và bệnh nhân được hoàn 100%. Mỗi 30 ngày bạn có 2 lần báo bận được miễn tính vắng mặt; từ lần thứ 3 vẫn hủy được nhưng tính như một lần vắng.</p><form id="bf"><label class="field"><span>Lý do</span><select name="reason"><option value="EMERGENCY">Việc khẩn cấp</option><option value="SICK">Ốm</option><option value="FAMILY">Việc gia đình</option><option value="OTHER">Lý do khác</option></select></label><label class="field"><span>Ghi chú (không bắt buộc)</span><input name="note" maxlength="300"></label><div class="foot"><button type="button" class="btn out" id="x">Đóng</button><button class="btn">Xác nhận hủy</button></div></form>`);
     $('#x', m).onclick = m.close;
     $('#bf', m).onsubmit = async (ev) => {
       ev.preventDefault();
-      try { const r = await api(`/scheduling/appointments/${a.id}/doctor-cancel`, { method: 'POST', body: Object.fromEntries(new FormData(ev.target)) }); m.close(); toast(r.excused ? `Đã hủy lịch, bệnh nhân được hoàn 100%. Bạn còn ${r.freeLeft} lần báo bận miễn tính trong 30 ngày.` : 'Đã hủy lịch và hoàn 100%. Lần này tính như một lần vắng mặt vì đã hết lượt miễn.'); draw(true); } catch (e) { fail(e); }
+      try { const r = await api(`/scheduling/appointments/${a.id}/doctor-cancel`, { method: 'POST', body: Object.fromEntries(new FormData(ev.target)) }); m.close(); toast(`${r.reassigned ? 'Đã chuyển lịch sang bác sĩ khác, bệnh nhân không bị ảnh hưởng.' : 'Không có bác sĩ nào rảnh nên lịch đã hủy và bệnh nhân được hoàn 100%.'} ${r.excused ? `Bạn còn ${r.freeLeft} lần báo bận miễn tính trong 30 ngày.` : 'Lần này tính như một lần vắng mặt vì đã hết lượt miễn.'}`); draw(true); } catch (e) { fail(e); }
     };
   };
   const draw = async (force) => {
@@ -126,7 +114,7 @@ VIEWS.doctor.profile = async (el) => {
   const draw = async () => {
     const [d, work] = await Promise.all([api('/identity/doctors/me/status'), api('/scheduling/doctors/me/work-state').catch(() => ({ state: 'OFF_DUTY' }))]);
     const s = JSON.stringify([d, work]); if (s === sig) return; sig = s;
-    el.innerHTML = `<h2 class="pagetitle">Hồ sơ và trạng thái</h2><div class="grid"><div class="card c12"><h3>Trạng thái hồ sơ</h3>${statusBadge(d.status)}<details style="margin-top:14px"><summary style="cursor:pointer;color:var(--t500);font-weight:700">Xem sơ đồ luồng trạng thái</summary>${doctorFsmSvg(d.status)}<p style="color:var(--muted);font-size:12.5px">Hộp tô đậm là trạng thái hiện tại. Chỉ bác sĩ ở trạng thái <b>active</b> mới đăng ký được ca và nhận lịch.</p></details></div>
+    el.innerHTML = `<h2 class="pagetitle">Hồ sơ và trạng thái</h2><div class="grid"><div class="card c12"><h3>Trạng thái hồ sơ</h3>${statusBadge(d.status)}<details style="margin-top:14px"><summary style="cursor:pointer;color:var(--t500);font-weight:700">Xem sơ đồ luồng trạng thái</summary>${doctorFsmSvg(d.status)}<p style="color:var(--muted);font-size:12.5px">Hộp tô đậm là trạng thái hiện tại. Chỉ bác sĩ ở trạng thái <b>active</b> mới được hệ thống xếp ca và nhận lịch.</p></details></div>
 <div class="card c4"><h3>Thông tin</h3><div class="kv"><span>Số giấy phép</span><b>${esc(d.licenseNo)}</b></div><div class="kv"><span>Chuyên khoa</span><b>${esc(d.specialty)}</b></div><div class="kv"><span>Hết hạn giấy phép</span><b>${d.licenseExpiry ? dmy(d.licenseExpiry) : 'chưa có'}</b></div><div class="kv"><span>Lần nộp hồ sơ</span><b>${d.verifyAttempts}/3</b></div><div class="kv"><span>Trong ca</span><b>${esc(WORK_LABEL[work.state])}</b></div>${d.reason ? `<div class="err">Lý do: ${esc(REASON[d.reason] || d.reason)}</div>` : ''}
 ${d.status === 'rejected' && !d.final ? `<form id="rs" style="margin-top:10px"><label class="field"><span>Số giấy phép mới</span><input name="licenseNo" value="${esc(d.licenseNo)}" required></label><button class="btn" style="width:100%">Nộp lại hồ sơ</button></form>` : ''}${d.status === 'rejected' && d.final ? '<div class="err">Đã hết 3 lần nộp lại.</div>' : ''}${d.status === 'active' ? '<button class="btn danger" id="dz" style="margin-top:10px;width:100%">Đóng tài khoản</button>' : ''}</div>
 <div class="card c8"><h3>Lịch sử chuyển trạng thái</h3><div class="scroll"><table class="tbl"><tr><th>Từ</th><th>Sang</th><th>Lý do</th><th>Thời điểm</th></tr>${d.log.map((l) => `<tr><td>${esc(l.from_status)}</td><td><b>${esc(l.to_status)}</b></td><td>${esc(REASON[l.reason] || l.reason || '')}</td><td>${new Date(l.at).toLocaleString('vi-VN')}</td></tr>`).join('')}</table></div></div></div>`;

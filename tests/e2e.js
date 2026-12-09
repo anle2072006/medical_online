@@ -33,9 +33,8 @@ const mk = async (role, name, extra = {}) => {
 };
 
 (async () => {
-  const tomorrow = addDays(new Date(), 1); const dayAfter = addDays(new Date(), 2);
   console.log('1. Dang ky va xac thuc bac si');
-  const docA = await mk('doctor', 'BS An', { specialty: 'Nội tổng quát', licenseNo: 'BS12345' });
+  const docA = await mk('doctor', 'BS An', { specialty: 'Răng hàm mặt', licenseNo: 'BS12345' }); // chuyen khoa rieng de dat theo chuyen khoa khong lan voi bac si mau
   const docBad = await mk('doctor', 'BS Gia', { specialty: 'Da liễu', licenseNo: 'XX99999' });
   const docRev = await mk('doctor', 'BS Thu Hoi', { specialty: 'Mắt', licenseNo: 'BS55555' });
   const p1 = await mk('patient', 'Nguyen Van A'); const p2 = await mk('patient', 'Tran Thi B'); const p3 = await mk('patient', 'Le Van C');
@@ -43,25 +42,29 @@ const mk = async (role, name, extra = {}) => {
   check('bac si hop le chuyen sang active', await until(async () => (await st(docA)).status === 'active'));
   check('bac si sai giay phep bi rejected', await until(async () => (await st(docBad)).status === 'rejected'));
   check('bac si thu hoi: active truoc', await until(async () => (await st(docRev)).status === 'active'));
-  check('chua xac thuc -> REJECTED DOCTOR_NOT_VERIFIED', (await api('/api/scheduling/shifts', { method: 'POST', token: docBad.token, body: { weekday: dayAfter.getDay(), startTime: '08:00', endTime: '11:00', slotMinutes: 30, fee: 200000, startDate: ymd(dayAfter) } })).body.rejectCode === 'DOCTOR_NOT_VERIFIED');
+  check('bac si chua xac thuc khong duoc xep ca', (await api('/api/scheduling/shifts/mine', { token: docBad.token })).body.length === 0);
   const resub = await api('/api/identity/doctors/me/resubmit', { method: 'POST', token: docBad.token, body: { licenseNo: 'BS77777' } });
   check('nop lai ho so duoc chap nhan', resub.status === 200);
   check('nop lai hop le -> active', await until(async () => (await st(docBad)).status === 'active'));
 
-  console.log('2. Dang ky ca: luat tu duyet');
-  const shift = { weekday: dayAfter.getDay(), startTime: '08:00', endTime: '11:00', slotMinutes: 30, fee: 200000, startDate: ymd(dayAfter) };
-  check('ngoai gio hoat dong -> REJECTED OUT_OF_HOURS', (await api('/api/scheduling/shifts', { method: 'POST', token: docA.token, body: { ...shift, startTime: '05:00' } })).body.rejectCode === 'OUT_OF_HOURS');
-  check('dang ky sat gio (<24h) -> TOO_LATE', (await api('/api/scheduling/shifts', { method: 'POST', token: docA.token, body: { ...shift, weekday: new Date().getDay(), startDate: ymd(new Date()) } })).body.rejectCode === 'TOO_LATE');
-  const s1 = await api('/api/scheduling/shifts', { method: 'POST', token: docA.token, body: shift });
-  check('ca hop le tu dong APPROVED', s1.body.status === 'APPROVED', s1.body);
-  check('ca trung -> SHIFT_OVERLAP', (await api('/api/scheduling/shifts', { method: 'POST', token: docA.token, body: { ...shift, startTime: '10:00', endTime: '12:00' } })).body.rejectCode === 'SHIFT_OVERLAP');
-  check('vuot 8 gio -> OVER_LIMIT', (await api('/api/scheduling/shifts', { method: 'POST', token: docA.token, body: { ...shift, startTime: '11:00', endTime: '20:00' } })).body.rejectCode === 'OVER_LIMIT');
-  const shiftB = await api('/api/scheduling/shifts', { method: 'POST', token: docBad.token, body: shift });
-  check('bac si khac cung ca van duoc duyet', shiftB.body.status === 'APPROVED');
+  console.log('2. He thong tu xep ca va sinh slot');
+  const mine = await until(async () => { const r = await api('/api/scheduling/shifts/mine', { token: docA.token }); return r.body.length >= 4 ? r.body : null; });
+  check('he thong tu xep ca cho bac si vua active (khong can dang ky)', !!mine && mine.every((s) => s.status === 'APPROVED'), mine && mine.length);
+  const sum = (await api('/api/scheduling/shifts/summary', { token: docA.token })).body;
+  const nextWk = sum.weeks[1];
+  check('tuan ke tiep duoc xep du toi thieu 30 gio (8 ca x 4 gio)', nextWk && nextWk.hours >= sum.minHours && nextWk.ok, sum);
+  check('ca nam trong khung co dinh va moi ngay khong qua 8 gio', mine.every((s) => ['08:00', '13:00'].includes(s.startTime) && ['12:00', '17:00'].includes(s.endTime)) && Object.values(mine.reduce((m, s) => { m[s.date] = (m[s.date] || 0) + 1; return m; }, {})).every((n) => n <= 2));
+  check('bac si khong con dang ky ca duoc (404)', (await api('/api/scheduling/shifts', { method: 'POST', token: docA.token, body: { weekday: 1, startTime: '08:00', endTime: '11:00' } })).status === 404);
   const slots = await until(async () => { const r = await api(`/api/scheduling/doctors/${docA.id}/slots`, { token: p1.token }); return r.body.length >= 6 ? r.body : null; });
-  check('he thong tu sinh slot (6 slot 08:00-11:00)', !!slots && slots.length >= 6, slots && slots.length);
+  check('he thong tu sinh slot 30 phut tu ca da xep', !!slots && slots.length >= 6, slots && slots.length);
   const list = await api('/api/scheduling/doctors', { token: p1.token });
   check('benh nhan thay danh sach bac si co slot', list.body.some((d) => d.id === docA.id && d.availableCount >= 6));
+  const av = await api(`/api/scheduling/availability?specialty=${encodeURIComponent('Răng hàm mặt')}`, { token: p1.token });
+  check('khung gio theo chuyen khoa gop cac bac si lai', av.status === 200 && av.body.length >= 6 && av.body.every((t) => t.fee === 250000), av.body.slice(0, 2));
+  const viaSpec = await api('/api/scheduling/appointments', { method: 'POST', token: p1.token, body: { specialty: 'Răng hàm mặt', date: av.body[av.body.length - 1].date, start: av.body[av.body.length - 1].start } });
+  check('dat theo chuyen khoa + gio: he thong tu chon bac si', viaSpec.status === 201 && !!viaSpec.body.doctorId && viaSpec.body.specialty === 'Răng hàm mặt' && viaSpec.body.fee === 250000, viaSpec.body);
+  await api(`/api/scheduling/appointments/${viaSpec.body.id}/cancel`, { method: 'POST', token: p1.token });
+  check('chuyen khoa khong co bac si -> SLOT_TAKEN', (await api('/api/scheduling/appointments', { method: 'POST', token: p1.token, body: { specialty: 'Chuyên khoa không tồn tại', date: av.body[0].date, start: av.body[0].start } })).body.error === 'SLOT_TAKEN');
 
   console.log('3. Dat lich + thanh toan (webhook idempotent)');
   const slotA = slots[0], slotB = slots[1], slotC = slots[2], slotD = slots[3], slotE = slots[4];
@@ -70,7 +73,7 @@ const mk = async (role, name, extra = {}) => {
   const clash = await api('/api/scheduling/appointments', { method: 'POST', token: p2.token, body: { slotId: slotA.id } });
   check('nguoi thu hai bi SLOT_TAKEN', clash.status === 409 && clash.body.error === 'SLOT_TAKEN', clash.body);
   const inv = await until(async () => { const r = await api(`/api/billing/invoices?appointmentId=${a1.body.id}`, { token: p1.token }); return r.body[0] && r.body[0].payUrl ? r.body[0] : null; });
-  check('billing tao hoa don + duong dan VNPay qua su kien', !!inv && inv.amount === 200000, inv);
+  check('billing tao hoa don + duong dan VNPay qua su kien', !!inv && inv.amount === a1.body.fee && inv.amount > 0, inv);
   const txn = inv.payUrl.split('/').pop();
   await payOk(txn);
   check('thanh toan xong -> confirmed', await until(async () => (await api(`/api/scheduling/appointments/${a1.body.id}`, { token: p1.token })).body.status === 'confirmed'));
@@ -138,7 +141,7 @@ const mk = async (role, name, extra = {}) => {
   await until(async () => (await api(`/api/scheduling/appointments/${a4.id}`, { token: p3.token })).body.status === 'confirmed');
   const leave = await api('/api/scheduling/leaves', { method: 'POST', token: docA.token, body: { fromDate: slotE.date, toDate: slotE.date } });
   check('nghi phep duoc tu duyet', leave.status === 201, leave.body);
-  check('lich bi anh huong tu huy va hoan tien 100%', await until(async () => { const a = (await api(`/api/scheduling/appointments/${a4.id}`, { token: p3.token })).body; return a.status === 'refunded' && a.cancelledBy === 'DOCTOR' && a.refundPercent === 100; }));
+  check('lich bi anh huong: hoan 100% (khong co bac si khac cung chuyen khoa roi) hoac duoc chuyen cho bac si khac', await until(async () => { const a = (await api(`/api/scheduling/appointments/${a4.id}`, { token: p3.token })).body; return (a.status === 'refunded' && a.cancelledBy === 'DOCTOR' && a.refundPercent === 100) || (a.status === 'confirmed' && a.doctorId !== docA.id); }));
   check('slot trong bi khoa', (await api(`/api/scheduling/doctors/${docA.id}/slots`, { token: p3.token })).body.every((s) => s.date !== slotE.date));
   check('trung ky nghi -> LEAVE_OVERLAP', (await api('/api/scheduling/leaves', { method: 'POST', token: docA.token, body: { fromDate: slotE.date, toDate: slotE.date } })).body.error === 'LEAVE_OVERLAP');
 
@@ -154,7 +157,7 @@ const mk = async (role, name, extra = {}) => {
 
   console.log('10. Bao mat');
   check('khong token -> 401', (await api('/api/scheduling/doctors')).status === 401);
-  check('benh nhan khong dang ky ca duoc -> 403', (await api('/api/scheduling/shifts', { method: 'POST', token: p1.token, body: shift })).status === 403);
+  check('benh nhan khong xem duoc lich lam cua bac si -> 403', (await api('/api/scheduling/shifts/mine', { token: p1.token })).status === 403);
   check('webhook/internal khong lo ra ngoai gateway', (await api('/api/billing/webhooks/vnpay-ipn', { method: 'POST', body: {} })).status === 404);
 
   console.log('11b. Refresh token (B3)');

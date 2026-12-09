@@ -35,6 +35,7 @@ async function main() {
 
   bus.on('appointment.confirmed', async (d) => { await sessions.insertIgnore({ appointment_id: d.appointmentId, room: `sina-clinic-${uid()}`, patient_id: d.patientId, doctor_id: d.doctorId, date: d.date, start: d.start, status: 'SCHEDULED', doctor_joined_at: null, patient_joined_at: null }); });
   bus.on('appointment.rescheduled', async (d) => { await sessions.set({ appointment_id: d.appointmentId }, { date: d.date, start: d.start }); });
+  bus.on('appointment.reassigned', async (d) => { await sessions.set({ appointment_id: d.appointmentId }, { doctor_id: d.doctorId }); }); // doi bac si: bac si moi moi vao duoc phong
   bus.on('appointment.cancelled', async (d) => { await sessions.set({ appointment_id: d.appointmentId }, { status: 'CANCELLED' }); });
   bus.on('consultation.completed', async (d) => { await sessions.set({ appointment_id: d.appointmentId }, { status: 'ENDED' }); });
   await bus.start();

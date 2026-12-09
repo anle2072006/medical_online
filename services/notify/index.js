@@ -8,7 +8,7 @@ const { uid, nowIso, sleep, localDate, wrap, auth, log } = C;
 let users, notifications, reminders;
 const EMAIL_FAIL = Number(process.env.EMAIL_FAIL_RATE || 0);
 const money = (n) => Number(n).toLocaleString('vi-VN') + ' đ';
-const REASON = { LICENSE_INVALID: 'số giấy phép không hợp lệ', LICENSE_EXPIRED: 'giấy phép đã hết hạn', LICENSE_REVOKED: 'giấy phép đã bị thu hồi', ABSENCE: 'vắng mặt 3 buổi hẹn trong 30 ngày', LOW_HOURS: 'không đủ 30 giờ ca mỗi tuần trong 3 tuần liên tiếp', CLOSED_BY_DOCTOR: 'bác sĩ đã đóng tài khoản' };
+const REASON = { LICENSE_INVALID: 'số giấy phép không hợp lệ', LICENSE_EXPIRED: 'giấy phép đã hết hạn', LICENSE_REVOKED: 'giấy phép đã bị thu hồi', ABSENCE: 'vắng mặt 3 buổi hẹn trong 30 ngày', CLOSED_BY_DOCTOR: 'bác sĩ đã đóng tài khoản' };
 
 //Gui email: SMTP that neu co SMTP_HOST, nguoc lai gia lap (chi ghi log) 
 const SMTP = { host: process.env.SMTP_HOST, port: Number(process.env.SMTP_PORT || 587), secure: process.env.SMTP_SECURE === 'true', user: process.env.SMTP_USER, pass: process.env.SMTP_PASS };
@@ -98,8 +98,11 @@ async function main() {
   on('consultation.completed', (d) => push(d.patientId, 'consultation.completed', 'Buổi khám đã hoàn tất', d.hasPrescription ? 'Bệnh án và đơn thuốc đã có trong mục Bệnh án và đơn thuốc.' : 'Bệnh án đã có trong mục Bệnh án và đơn thuốc.'));
   on('prescription.issued', (d) => push(d.patientId, 'prescription.issued', 'Đơn thuốc đã được kê', `Mã đơn ${d.code}: ${(d.items || []).join(', ')}. Hãy mang mã đơn này đến cơ sở bán thuốc gần nhất để nhận thuốc.`));
   on('patient.no_show', (d) => push(d.patientId, 'patient.no_show', 'Bạn đã vắng buổi khám', 'Lịch hẹn được đóng và không hoàn phí theo chính sách.'));
-  on('doctor.low_hours', (d) => push(d.doctorId, 'doctor.low_hours', 'Bạn chưa đủ giờ làm tối thiểu', `Tuần này bạn mới có ${Math.round(d.minutes / 6) / 10} giờ ca đã duyệt, cần ít nhất ${d.minMinutes / 60} giờ mỗi tuần. Hãy đăng ký thêm ca trong mục Ca làm việc.`));
-  on('doctor.low_hours_warning', (d) => push(d.doctorId, 'doctor.low_hours_warning', 'Cảnh cáo: thiếu giờ làm 2 tuần liên tiếp', `Tuần trước bạn chỉ có ${Math.round(d.minutes / 6) / 10} giờ ca (cần ít nhất ${d.minMinutes / 60} giờ). Nếu tuần này vẫn thiếu, hồ sơ sẽ bị tạm khóa 7 ngày.`));
+  on('appointment.reassigned', async (d) => {
+    await push(d.patientId, 'appointment.reassigned', 'Đổi bác sĩ phụ trách', `Bác sĩ ${d.oldDoctorName} có việc đột xuất nên lịch khám lúc ${when(d)} được chuyển sang ${d.doctorName}. Giờ khám không đổi, bạn không cần làm gì thêm và không mất phí.`);
+    await push(d.doctorId, 'appointment.reassigned', 'Có lịch hẹn mới', `${d.patientName} khám lúc ${when(d)} (nhận thay ${d.oldDoctorName}).`);
+  });
+  on('roster.published', (d) => push(d.doctorId, 'roster.published', 'Lịch làm mới', `Hệ thống vừa xếp ${d.shifts} ca cho tuần bắt đầu ngày ${d.weekStart}. Xem chi tiết trong mục Ca làm việc.`));
   on('doctor.absent', (d) => push(d.patientId, 'doctor.absent', 'Bác sĩ vắng mặt', 'Bạn được hoàn tiền 100%. Xin lỗi vì sự bất tiện này.'));
   await bus.start();
 

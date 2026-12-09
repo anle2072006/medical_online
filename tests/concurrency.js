@@ -23,13 +23,10 @@ async function mk(role, name, extra = {}) {
 (async () => {
   console.log(`Chuan bi: 1 bac si, ${N} benh nhan`);
   // Gateway gioi han 20 dang ky/xac minh moi phut moi IP: tao tai khoan theo lo de khong bi 429.
-  const doc = await mk('doctor', 'BSDongThoi', { specialty: 'Nội tổng quát', licenseNo: 'BS31415' });
+  const doc = await mk('doctor', 'BSDongThoi', { specialty: 'Mắt', licenseNo: 'BS31415' }); // he thong tu xep ca va sinh slot sau khi xac thuc
   const deadline = Date.now() + 20000;
   while (Date.now() < deadline) { const s = (await api('/api/identity/doctors/me/status', { token: doc.token })).body; if (s.status === 'active') break; await sleep(300); }
-  const d = new Date(); d.setDate(d.getDate() + 3);
-  const shift = await api('/api/scheduling/shifts', { method: 'POST', token: doc.token, body: { weekday: d.getDay(), startTime: '08:00', endTime: '09:00', slotMinutes: 30, fee: 100000, startDate: ymd(d) } });
-  if (shift.body.status !== 'APPROVED') throw new Error(`Ca khong duoc duyet: ${JSON.stringify(shift.body)}`);
-  let slots = []; for (let i = 0; i < 50 && slots.length < 2; i++) { slots = (await api(`/api/scheduling/doctors/${doc.id}/slots`, { token: doc.token })).body; await sleep(300); }
+  let slots = []; for (let i = 0; i < 80 && slots.length < 2; i++) { slots = (await api(`/api/scheduling/doctors/${doc.id}/slots`, { token: doc.token })).body; await sleep(300); }
   const slot = slots[0];
   const patients = [];
   for (let i = 0; i < N; i++) { patients.push(await mk('patient', `BNDongThoi${i}`)); if ((i + 1) % 9 === 0 && i + 1 < N) { console.log('  (doi 61 giay de tranh gioi han dang ky cua gateway...)'); await sleep(61000); } }

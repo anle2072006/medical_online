@@ -1,5 +1,5 @@
 'use strict';
-// Nap du lieu mau: 6 bac si, 3 benh nhan (mat khau chung secret123). Chay lai nhieu lan van an toan (bo qua tai khoan da co).
+// Nap du lieu mau: 10 bac si (4 chuyen khoa co 2 bac si de he thong co the doi bac si khi co nguoi bao ban), 3 benh nhan (mat khau chung secret123). Chay lai nhieu lan van an toan (bo qua tai khoan da co).
 //   node scripts/seed.js
 // Bien moi truong: BASE (mac dinh http://localhost:8080), MONGO_URL (mac dinh mongodb://127.0.0.1:27030 = cong Mongo mo ra tu docker compose),
 //                  JWT_SECRET (mac dinh doc tu file .env cung thu muc goc).
@@ -18,6 +18,8 @@ const DOCTORS = [
   ['bs.an@sina.vn', 'BS Nguyễn Văn An', 'Nội tổng quát', 'BS10001'], ['bs.binh@sina.vn', 'BS Trần Thị Bình', 'Nhi khoa', 'BS10002'],
   ['bs.cuong@sina.vn', 'BS Lê Minh Cường', 'Da liễu', 'BS10003'], ['bs.dung@sina.vn', 'BS Phạm Thùy Dung', 'Tim mạch', 'BS10004'],
   ['bs.em@sina.vn', 'BS Hoàng Văn Em', 'Tai mũi họng', 'BS10005'], ['bs.phuong@sina.vn', 'BS Võ Thị Phương', 'Thần kinh', 'BS10006'],
+  ['bs.giang@sina.vn', 'BS Đặng Thu Giang', 'Nội tổng quát', 'BS10007'], ['bs.hoa@sina.vn', 'BS Bùi Thị Hoa', 'Nhi khoa', 'BS10008'],
+  ['bs.khanh@sina.vn', 'BS Ngô Quốc Khánh', 'Da liễu', 'BS10009'], ['bs.lam@sina.vn', 'BS Đỗ Hoàng Lâm', 'Tim mạch', 'BS10010'],
 ];
 const PATIENTS = [['bn.lan@sina.vn', 'Nguyễn Thị Lan'], ['bn.minh@sina.vn', 'Trần Quốc Minh'], ['bn.nga@sina.vn', 'Lê Thanh Nga']];
 
@@ -60,5 +62,5 @@ async function post(url, body) {
     }
   } finally { await client.close(); }
   console.log(`\nXong: tao moi ${created}, bo qua ${skipped}. Dang nhap bang email o tren voi mat khau ${PASSWORD}.`);
-  console.log('Bac si se tu chuyen sang "active" sau vai giay (giay phep BS1000x la hop le).');
+  console.log('Bac si se tu chuyen sang "active" sau vai giay (giay phep BS1000x la hop le), roi he thong tu xep ca va sinh khung gio.');
 })();

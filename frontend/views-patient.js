@@ -5,7 +5,7 @@
 function slotUI(box, slots, onSelect) {
   const dates = [...new Set(slots.map((s) => s.date))]; let date = dates[0], sel = null;
   const draw = () => {
-    box.innerHTML = dates.length ? `<div class="chips">${dates.map((d) => `<button type="button" class="chip ${d === date ? 'on' : ''}" data-d="${d}">${WD[new Date(`${d}T00:00`).getDay()]} ${dmy(d).slice(0, 5)}</button>`).join('')}</div><div class="slots">${slots.filter((s) => s.date === date).map((s) => `<button type="button" class="slot ${sel === s.id ? 'on' : ''}" data-s="${s.id}">${s.start}</button>`).join('')}</div>` : '<div class="empty">Bác sĩ này chưa có khung giờ trống.</div>';
+    box.innerHTML = dates.length ? `<div class="chips">${dates.map((d) => `<button type="button" class="chip ${d === date ? 'on' : ''}" data-d="${d}">${WD[new Date(`${d}T00:00`).getDay()]} ${dmy(d).slice(0, 5)}</button>`).join('')}</div><div class="slots">${slots.filter((s) => s.date === date).map((s) => `<button type="button" class="slot ${sel === s.id ? 'on' : ''}" data-s="${s.id}">${s.start}</button>`).join('')}</div>` : '<div class="empty">Chưa có khung giờ trống. Hệ thống xếp ca trước 2 tuần, hãy thử lại sau hoặc chọn chuyên khoa khác.</div>';
     $$('[data-d]', box).forEach((b) => (b.onclick = () => { date = b.dataset.d; sel = null; onSelect(null); draw(); }));
     $$('[data-s]', box).forEach((b) => (b.onclick = () => { sel = b.dataset.s; onSelect(slots.find((s) => s.id === sel)); draw(); }));
   };
@@ -36,30 +36,30 @@ ${await notifCard()}</div>`;
 };
 
 VIEWS.patient.book = async (el) => {
-  const st = { spec: '', doctors: [], doc: null, slots: [], slot: null, appt: null, inv: null };
+  // Benh nhan chi chon chuyen khoa + ngay + gio; he thong tu chon bac si luc dat lich.
+  const st = { spec: '', times: [], slot: null, appt: null };
   const specs = await api('/identity/specialties');
-  const loadDocs = async () => { st.doctors = await api(`/scheduling/doctors${st.spec ? `?specialty=${encodeURIComponent(st.spec)}` : ''}`); draw(); };
+  const load = async () => { st.times = st.spec ? (await api(`/scheduling/availability?specialty=${encodeURIComponent(st.spec)}`)).map((t) => ({ ...t, id: `${t.date}|${t.start}` })) : []; st.slot = null; draw(); };
   const draw = () => {
     if (st.appt) return drawPay();
-    el.innerHTML = `<div class="grid"><div class="card c12"><h3>Chọn bác sĩ</h3><div class="chips"><button class="chip ${st.spec ? '' : 'on'}" data-sp="">Tất cả</button>${specs.map((s) => `<button class="chip ${st.spec === s ? 'on' : ''}" data-sp="${esc(s)}">${esc(s)}</button>`).join('')}</div>
-${st.doctors.length ? `<div class="docs">${st.doctors.map((d) => `<div class="doc ${st.doc && st.doc.id === d.id ? 'on' : ''}"><div class="avatar">${esc(initials(d.fullName))}</div><b>BS. ${esc(d.fullName)}</b><span style="color:var(--muted)">${esc(d.specialty)}</span><span>${d.nextSlot ? `Gần nhất: ${d.nextSlot.start} ${dmy(d.nextSlot.date).slice(0, 5)}<br>Phí khám: <b>${money(d.fee)}</b> &middot; ${d.availableCount} khung giờ` : '<span style="color:var(--muted)">Chưa có khung giờ trống</span>'}</span><button class="btn sm ${st.doc && st.doc.id === d.id ? '' : 'out'}" data-doc="${d.id}" ${d.nextSlot ? '' : 'disabled'}>Chọn bác sĩ</button></div>`).join('')}</div>` : '<div class="empty">Chưa có bác sĩ nào phù hợp. Bác sĩ cần được xác thực và đăng ký ca làm việc trước.</div>'}</div>
-${st.doc ? `<div class="card c8"><h3>Chọn ngày và giờ khám với BS. ${esc(st.doc.fullName)}</h3><div id="sl"></div></div><div class="card c4"><h3>Thông tin đặt lịch</h3><div id="sumbox"></div></div>` : ''}</div>`;
-    $$('[data-sp]').forEach((b) => (b.onclick = () => { st.spec = b.dataset.sp; st.doc = null; st.slot = null; loadDocs(); }));
-    $$('[data-doc]').forEach((b) => (b.onclick = async () => { st.doc = st.doctors.find((d) => d.id === b.dataset.doc); st.slots = await api(`/scheduling/doctors/${st.doc.id}/slots`); st.slot = null; draw(); }));
-    if (st.doc && $('#sl')) { slotUI($('#sl'), st.slots, (s) => { st.slot = s; drawSum(); }); drawSum(); }
+    el.innerHTML = `<div class="grid"><div class="card c12"><h3>Chọn chuyên khoa</h3><div class="chips">${specs.map((s) => `<button class="chip ${st.spec === s ? 'on' : ''}" data-sp="${esc(s)}">${esc(s)}</button>`).join('')}</div>
+${st.spec ? '' : '<div class="empty">Hãy chọn chuyên khoa bạn cần khám. Hệ thống sẽ tự chọn bác sĩ phù hợp và đang rảnh vào giờ bạn chọn.</div>'}</div>
+${st.spec ? `<div class="card c8"><h3>Chọn ngày và giờ khám (${esc(st.spec)})</h3><div id="sl"></div></div><div class="card c4"><h3>Thông tin đặt lịch</h3><div id="sumbox"></div></div>` : ''}</div>`;
+    $$('[data-sp]').forEach((b) => (b.onclick = () => { st.spec = b.dataset.sp; load(); }));
+    if (st.spec && $('#sl')) { slotUI($('#sl'), st.times, (s) => { st.slot = s; drawSum(); }); drawSum(); }
   };
   const drawSum = () => {
     const box = $('#sumbox'); if (!box) return;
-    box.innerHTML = st.slot ? `<div class="sum"><div><span>Bác sĩ</span><b>${esc(st.doc.fullName)}</b></div><div><span>Chuyên khoa</span><b>${esc(st.doc.specialty)}</b></div><div><span>Ngày</span><b>${dmy(st.slot.date)}</b></div><div><span>Giờ</span><b>${st.slot.start} - ${st.slot.endTime}</b></div><div><span>Hình thức</span><b>Khám video</b></div><div><span>Phí khám</span><b>${money(st.slot.fee)}</b></div></div><p style="color:var(--muted);margin:10px 0">Khung giờ được giữ 15 phút để bạn thanh toán.</p><button class="btn" style="width:100%" id="bk">Đặt lịch và thanh toán</button>` : '<div class="empty">Chọn một khung giờ để tiếp tục.</div>';
+    box.innerHTML = st.slot ? `<div class="sum"><div><span>Chuyên khoa</span><b>${esc(st.spec)}</b></div><div><span>Ngày</span><b>${dmy(st.slot.date)}</b></div><div><span>Giờ</span><b>${st.slot.start} - ${st.slot.endTime}</b></div><div><span>Bác sĩ</span><b>Hệ thống phân công khi đặt</b></div><div><span>Hình thức</span><b>Khám video</b></div><div><span>Phí khám</span><b>${money(st.slot.fee)}</b></div></div><p style="color:var(--muted);margin:10px 0">Khung giờ được giữ 15 phút để bạn thanh toán.</p><button class="btn" style="width:100%" id="bk">Đặt lịch và thanh toán</button>` : '<div class="empty">Chọn một khung giờ để tiếp tục.</div>';
     if ($('#bk')) $('#bk').onclick = async () => {
       $('#bk').disabled = true;
-      try { st.appt = await api('/scheduling/appointments', { method: 'POST', body: { slotId: st.slot.id } }); draw(); }
-      catch (e) { fail(e); if (e.code === 'SLOT_TAKEN') { st.slots = await api(`/scheduling/doctors/${st.doc.id}/slots`); st.slot = null; draw(); } else $('#bk').disabled = false; }
+      try { st.appt = await api('/scheduling/appointments', { method: 'POST', body: { specialty: st.spec, date: st.slot.date, start: st.slot.start } }); draw(); }
+      catch (e) { fail(e); if (e.code === 'SLOT_TAKEN') await load(); else $('#bk').disabled = false; }
     };
   };
   const drawPay = () => {
     const a = st.appt;
-    el.innerHTML = `<div class="grid"><div class="card c6"><h3>Giữ chỗ thành công, hãy thanh toán</h3><div class="sum"><div><span>Bác sĩ</span><b>${esc(a.doctorName)}</b></div><div><span>Thời gian</span><b>${a.start} ngày ${dmy(a.date)}</b></div><div><span>Phí khám</span><b>${money(a.fee)}</b></div></div>
+    el.innerHTML = `<div class="grid"><div class="card c6"><h3>Giữ chỗ thành công, hãy thanh toán</h3><div class="sum"><div><span>Bác sĩ phụ trách</span><b>${esc(a.doctorName)}</b></div><div><span>Chuyên khoa</span><b>${esc(a.specialty)}</b></div><div><span>Thời gian</span><b>${a.start} ngày ${dmy(a.date)}</b></div><div><span>Phí khám</span><b>${money(a.fee)}</b></div></div>
 <p style="margin:14px 0 4px;color:var(--muted)">Thời gian giữ chỗ còn lại</p><div class="timer" id="tm">--:--</div>
 <div class="steps2"><span class="done">Giữ chỗ</span><span id="s2">Tạo hóa đơn</span><span>Thanh toán</span><span>Xác nhận</span></div>
 <div style="display:flex;gap:10px;margin-top:16px"><button class="btn" id="pay" disabled>Đang tạo hóa đơn...</button><button class="btn out danger" id="cn">Hủy giữ chỗ</button></div></div></div>`;
@@ -67,16 +67,16 @@ ${st.doc ? `<div class="card c8"><h3>Chọn ngày và giờ khám với BS. ${es
     tick(); every(1000, tick);
     const poll = async () => { const inv = (await api(`/billing/invoices?appointmentId=${a.id}`).catch(() => []))[0]; if (inv && inv.payUrl && $('#pay')) { $('#pay').disabled = false; $('#pay').textContent = 'Thanh toán qua VNPay'; $('#pay').onclick = () => { location.href = inv.payUrl; }; $('#s2').classList.add('done'); } };
     poll(); every(1200, poll);
-    $('#cn').onclick = async () => { try { await api(`/scheduling/appointments/${a.id}/cancel`, { method: 'POST' }); st.appt = null; st.slot = null; st.slots = await api(`/scheduling/doctors/${st.doc.id}/slots`); toast('Đã hủy giữ chỗ.'); draw(); } catch (e) { fail(e); } };
+    $('#cn').onclick = async () => { try { await api(`/scheduling/appointments/${a.id}/cancel`, { method: 'POST' }); st.appt = null; toast('Đã hủy giữ chỗ.'); await load(); } catch (e) { fail(e); } };
   };
-  await loadDocs();
+  draw();
 };
 
 VIEWS.patient.appointments = async (el) => {
   let open = null, sig = '';
   const rescheduleDlg = async (a) => {
     const slots = (await api(`/scheduling/doctors/${a.doctorId}/slots`)).filter((s) => s.id);
-    const m = modal(`<h2>Đổi lịch với BS. ${esc(a.doctorName)}</h2><p style="color:var(--muted);margin-bottom:10px">Hiện tại: ${a.start} ngày ${dmy(a.date)}. Chọn khung giờ mới, lịch cũ chỉ được nhả khi giữ chỗ mới thành công và không cần thanh toán lại.</p><div id="sl"></div><div class="foot"><button class="btn out" id="x">Đóng</button><button class="btn" id="ok" disabled>Xác nhận đổi lịch</button></div>`);
+    const m = modal(`<h2>Đổi giờ khám với BS. ${esc(a.doctorName)}</h2><p style="color:var(--muted);margin-bottom:10px">Hiện tại: ${a.start} ngày ${dmy(a.date)}. Chọn khung giờ mới, lịch cũ chỉ được nhả khi giữ chỗ mới thành công và không cần thanh toán lại.</p><div id="sl"></div><div class="foot"><button class="btn out" id="x">Đóng</button><button class="btn" id="ok" disabled>Xác nhận đổi lịch</button></div>`);
     let pick = null; slotUI($('#sl', m), slots, (s) => { pick = s; $('#ok', m).disabled = !s; });
     $('#x', m).onclick = m.close;
     $('#ok', m).onclick = async () => { try { await api(`/scheduling/appointments/${a.id}/reschedule`, { method: 'POST', body: { slotId: pick.id } }); m.close(); toast('Đã đổi lịch.'); draw(true); } catch (e) { fail(e); } };

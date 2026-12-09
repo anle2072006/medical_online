@@ -1,15 +1,12 @@
 'use strict';
-// Scheduling (scheduling_db, MongoDB): tu duyet ca lam viec, sinh slot, nghi phep, dat/huy/doi lich, FSM lich hen.
+// Scheduling (scheduling_db, MongoDB): he thong tu xep ca theo tuan, sinh slot, nghi phep, dat lich theo chuyen khoa + gio (he thong chon bac si), huy/doi lich, FSM lich hen.
 // Khong dung giao dich da tai lieu: moi buoc la mot cap nhat nguyen tu tren mot document (claim/optimistic lock).
 const C = require('../../common');
 const R = require('../../common/rules');
 const { CONFIG, uid, nowIso, ymd, addDays, toMin, fromMin, localDate, HttpError, wrap, auth, internalOnly, log } = C;
 
-let bus, doctorsCache, shifts, leaves, slots, appts, apptLog, coverageAlerts, coverageWeeks;
-const MIN_DOCTORS = Number(process.env.MIN_DOCTORS_PER_WEEK || 3); // he thong can it nhat so bac si co ca trong tuan
-const prevWeek = (wk) => { const d = new Date(`${wk}T00:00:00`); d.setDate(d.getDate() - 7); return ymd(d); };
-const weekKey = (d = new Date()) => { const x = new Date(d); x.setDate(x.getDate() - ((x.getDay() + 6) % 7)); return ymd(x); }; // ngay thu 2 cua tuan
-const SLOT_OPTIONS = [15, 20, 30, 45];
+let bus, doctorsCache, shifts, leaves, slots, appts, apptLog;
+const ROSTER_WEEKS = Number(process.env.ROSTER_WEEKS || 3); // xep ca san cho tuan nay va cac tuan ke tiep
 const ACTIVE_APPT = ['pending', 'confirmed', 'in_progress', 'failed', 'rescheduled'];
 
 //FSM lich hen: chuyen trang thai nguyen tu, tra ve ban ghi truoc khi doi (null neu khong hop le)
@@ -27,36 +24,43 @@ const refundPercentFor = (a) => R.refundPercent(localDate(a.date, a.start));
 const releaseSlot = (slotId, to = 'AVAILABLE', reason = null) => slots.update({ id: slotId }, { $set: { status: to, block_reason: reason, hold_appt: null }, $inc: { version: 1 } });
 const upcomingFilter = (today, nowT) => ({ $or: [{ date: { $gt: today } }, { date: today, start: { $gt: nowT } }] });
 
-// Sinh slot 
+// Sinh slot: moi ca (da xep, co ngay cu the) chia thanh cac khung 30 phut. insertIgnore + chi muc duy nhat nen chay lai khong sinh trung.
 const approvedLeaves = (doctorId) => leaves.all({ doctor_id: doctorId, status: { $in: ['APPROVED', 'ACTIVE'] } });
 async function generateForShift(s) {
+  if (!s.date) return 0;
   const doc = await doctorsCache.get({ id: s.doctor_id });
-  if (!doc || !['active', 'on_leave'].includes(doc.status)) return 0;
-  const lv = await approvedLeaves(s.doctor_id);
-  const today = new Date(); const nowMin = today.getHours() * 60 + today.getMinutes(); let n = 0;
-  for (let i = 0; i <= 30; i++) {
-    const day = addDays(today, i); const date = ymd(day);
-    if (date < s.start_date || day.getDay() !== s.weekday) continue;
-    if (lv.some((l) => date >= l.from_date && date <= l.to_date)) continue;
-    for (let t = toMin(s.start_time); t + s.slot_minutes <= toMin(s.end_time); t += s.slot_minutes) {
-      if (i === 0 && t <= nowMin) continue;
-      if (await slots.insertIgnore({ id: uid(), doctor_id: s.doctor_id, shift_id: s.id, date, start: fromMin(t), end_time: fromMin(t + s.slot_minutes), fee: s.fee, status: 'AVAILABLE', version: 0, block_reason: null, hold_appt: null })) n++;
-    }
+  if (!doc || !['active', 'on_leave'].includes(doc.status)) return 0; // chua du dieu kien: de lan sau
+  const today = new Date(); const todayStr = ymd(today); const nowMin = today.getHours() * 60 + today.getMinutes(); let n = 0;
+  if (s.date < todayStr || (await approvedLeaves(s.doctor_id)).some((l) => s.date >= l.from_date && s.date <= l.to_date)) return 0;
+  for (let t = toMin(s.start_time); t + s.slot_minutes <= toMin(s.end_time); t += s.slot_minutes) {
+    if (s.date === todayStr && t <= nowMin) continue;
+    if (await slots.insertIgnore({ id: uid(), doctor_id: s.doctor_id, shift_id: s.id, date: s.date, start: fromMin(t), end_time: fromMin(t + s.slot_minutes), fee: s.fee, status: 'AVAILABLE', version: 0, block_reason: null, hold_appt: null })) n++;
   }
+  await shifts.set({ id: s.id }, { generated: true });
   return n;
 }
-const generateAll = async () => { for (const s of await shifts.all({ status: 'APPROVED' })) await generateForShift(s); };
+const generateAll = async () => { for (const s of await shifts.all({ status: 'APPROVED', date: { $gte: ymd(new Date()) }, generated: { $ne: true } })) await generateForShift(s); };
 
-async function checkShiftRules(doctorId, b) {
-  const doc = await doctorsCache.get({ id: doctorId });
-  const sameDay = await shifts.all({ doctor_id: doctorId, weekday: b.weekday, status: 'APPROVED' });
-  return R.checkShiftRules({ doctorStatus: doc && doc.status, shift: b, sameDay });
+// Xep ca: moi bac si active duoc giao du ca (it nhat 30 gio) cho tuan nay va cac tuan ke tiep. Chay lan luot (hang doi) de hai lan chay
+// khong cung tinh tren du lieu cu; id ca xac dinh theo bac si + ngay + khung nen chen trung se bi bo qua.
+let rosterChain = Promise.resolve();
+async function doRoster() {
+  const docs = (await doctorsCache.all({ status: 'active' })).map((d) => ({ id: d.id, specialty: d.specialty }));
+  if (!docs.length) return;
+  const lv = await leaves.all({ status: { $in: ['APPROVED', 'ACTIVE'] } });
+  for (const weekStart of R.rosterWeeks(new Date(), ROSTER_WEEKS)) {
+    const existing = await shifts.all({ status: 'APPROVED', date: { $gte: weekStart, $lte: R.addDaysStr(weekStart, 6) } });
+    const add = R.buildRoster({ weekStart, doctors: docs, leaves: lv, existing });
+    const per = new Map();
+    for (const a of add) {
+      const ok = await shifts.insertIgnore({ id: `${a.doctorId}:${a.date}:${a.template}`, doctor_id: a.doctorId, specialty: a.specialty, date: a.date, weekday: a.weekday, template: a.template, start_time: a.startTime, end_time: a.endTime, slot_minutes: R.SLOT_MINUTES, fee: R.feeFor(a.specialty), status: 'APPROVED', auto: true, generated: false, created_at: nowIso() });
+      if (ok) per.set(a.doctorId, (per.get(a.doctorId) || 0) + 1);
+    }
+    for (const [doctorId, n] of per) bus.publish('roster.published', { doctorId, weekStart, shifts: n });
+  }
 }
-const REJECT_TEXT = {
-  DOCTOR_NOT_VERIFIED: 'Hồ sơ bác sĩ chưa được xác thực hoặc giấy phép không còn hiệu lực.', OUT_OF_HOURS: 'Ca nằm ngoài giờ hoạt động 07:00 đến 20:00.',
-  SHIFT_OVERLAP: 'Ca bị trùng với ca đã đăng ký cùng thứ.', OVER_LIMIT: 'Tổng thời gian làm việc vượt 8 giờ trong một ngày.',
-  TOO_LATE: 'Cần đăng ký ca trước ít nhất 24 giờ so với lần diễn ra đầu tiên.',
-};
+const rosterAll = () => (rosterChain = rosterChain.then(doRoster).catch((e) => log('scheduling', 'xep ca loi:', e.message)));
+const rosterAndGenerate = async () => { await rosterAll(); await generateAll(); };
 
 //Huy lich (dung chung cho benh nhan, bac si nghi, bac si bi khoa
 async function cancelAppointment(id, { by, reason, refundPercent, slotAfter = 'AVAILABLE', slotReason = null }) {
@@ -79,24 +83,51 @@ async function failFinal(a, reason) {
   await transition(a.id, ['pending', 'failed'], 'failed', reason);
   bus.publish('appointment.failed', { appointmentId: a.id, patientId: a.patient_id, reason });
 }
+// So lich dang co cua tung bac si trong mot ngay: dung de chia deu benh nhan cho cac bac si cung chuyen khoa.
+async function loadByDoctor(date, ids) {
+  const load = new Map();
+  for (const id of ids) load.set(id, await appts.count({ doctor_id: id, date, status: { $in: ACTIVE_APPT } }));
+  return load;
+}
+// Bac si khong the kham: tim bac si KHAC cung chuyen khoa dang ranh dung ngay gio do va chuyen lich sang (benh nhan khong mat tien, khong phai dat lai).
+// Chi chuyen lich da thanh toan (confirmed). Thu tu: giu slot moi -> doi bac si tren lich -> nha slot cu; loi giua chung thi tra slot moi.
+async function reassign(a, { reason, slotAfter = 'AVAILABLE', slotReason = null }) {
+  const docs = (await doctorsCache.all({ status: 'active', specialty: a.specialty })).filter((d) => d.id !== a.doctor_id);
+  if (!docs.length) return false;
+  const ids = docs.map((d) => d.id);
+  const cands = await slots.all({ doctor_id: { $in: ids }, date: a.date, start: a.start, status: 'AVAILABLE' });
+  for (const ns of R.rankDoctors(cands, await loadByDoctor(a.date, ids))) {
+    const nd = docs.find((d) => d.id === ns.doctor_id);
+    if (!(await slots.update({ id: ns.id, status: 'AVAILABLE', version: ns.version }, { $set: { status: 'BOOKED', hold_appt: a.id }, $inc: { version: 1 } }))) continue;
+    if (!(await appts.update({ id: a.id, status: 'confirmed', slot_id: a.slot_id }, { $set: { slot_id: ns.id, doctor_id: nd.id, doctor_name: nd.full_name } }))) { await releaseSlot(ns.id); return false; }
+    await releaseSlot(a.slot_id, slotAfter, slotReason);
+    await apptLog.insert({ appointment_id: a.id, from_status: 'confirmed', to_status: 'confirmed', reason: `DOCTOR_REASSIGNED:${reason}`, at: nowIso() });
+    bus.publish('appointment.reassigned', apptEvent(await appts.get({ id: a.id }), { oldDoctorId: a.doctor_id, oldDoctorName: a.doctor_name, reason }));
+    return true;
+  }
+  return false;
+}
+// Dung chung cho bac si bao ban, nghi phep, bi khoa: uu tien chuyen cho bac si khac, het nguoi moi huy va hoan 100%.
+async function cancelOrReassign(a, opts) {
+  if (a.status === 'confirmed' && (await reassign(a, opts))) return 'REASSIGNED';
+  return (await cancelAppointment(a.id, opts)) ? 'CANCELLED' : null;
+}
 async function blockFutureSlots(doctorId, reason, fromDate, toDate = '9999-12-31') {
   await slots.updateMany({ doctor_id: doctorId, status: 'AVAILABLE', date: { $gte: fromDate, $lte: toDate } }, { $set: { status: 'BLOCKED', block_reason: reason }, $inc: { version: 1 } });
   const list = await appts.all({ doctor_id: doctorId, status: { $in: ['pending', 'failed', 'confirmed'] }, date: { $gte: fromDate, $lte: toDate } });
-  for (const a of list) await cancelAppointment(a.id, { by: 'DOCTOR', reason, refundPercent: 100, slotAfter: 'BLOCKED', slotReason: reason });
+  for (const a of list) await cancelOrReassign(a, { by: 'DOCTOR', reason, refundPercent: 100, slotAfter: 'BLOCKED', slotReason: reason });
 }
 
 async function main() {
   const db = await C.openDb('scheduling', {
     doctors_cache: [[{ id: 1 }, { unique: true }]],
-    shifts: [[{ id: 1 }, { unique: true }], [{ doctor_id: 1, status: 1 }]],
+    shifts: [[{ id: 1 }, { unique: true }], [{ doctor_id: 1, status: 1 }], [{ status: 1, date: 1 }]],
     leaves: [[{ id: 1 }, { unique: true }], [{ doctor_id: 1 }]],
     slots: [[{ id: 1 }, { unique: true }], [{ doctor_id: 1, date: 1, start: 1 }, { unique: true }], [{ doctor_id: 1, status: 1, date: 1 }], [{ shift_id: 1 }]],
     appointments: [[{ id: 1 }, { unique: true }], [{ patient_id: 1 }], [{ doctor_id: 1 }], [{ status: 1, expires_at: 1 }]],
     appointment_log: [[{ appointment_id: 1 }]],
-    coverage_alerts: [[{ key: 1 }, { unique: true }]],
-    coverage_weeks: [[{ key: 1 }, { unique: true }], [{ settled: 1, week: 1 }]],
   });
-  doctorsCache = db.col('doctors_cache'); shifts = db.col('shifts'); leaves = db.col('leaves'); slots = db.col('slots'); appts = db.col('appointments'); apptLog = db.col('appointment_log'); coverageAlerts = db.col('coverage_alerts'); coverageWeeks = db.col('coverage_weeks');
+  doctorsCache = db.col('doctors_cache'); shifts = db.col('shifts'); leaves = db.col('leaves'); slots = db.col('slots'); appts = db.col('appointments'); apptLog = db.col('appointment_log');
   bus = await C.connectBus('scheduling', db);
   const app = C.createApp('scheduling');
 
@@ -113,7 +144,7 @@ async function main() {
   app.get('/doctors/me/work-state', auth('doctor'), wrap(async (req, res) => {
     if (await appts.get({ doctor_id: req.user.id, status: 'in_progress' })) return res.json({ state: 'IN_CONSULTATION' });
     const now = new Date(); const m = fromMin(now.getHours() * 60 + now.getMinutes());
-    const onShift = await shifts.get({ doctor_id: req.user.id, status: 'APPROVED', weekday: now.getDay(), start_time: { $lte: m }, end_time: { $gt: m } });
+    const onShift = await shifts.get({ doctor_id: req.user.id, status: 'APPROVED', date: ymd(now), start_time: { $lte: m }, end_time: { $gt: m } });
     const onLeave = (await approvedLeaves(req.user.id)).some((l) => ymd(now) >= l.from_date && ymd(now) <= l.to_date);
     res.json({ state: onShift && !onLeave ? 'AVAILABLE' : 'OFF_DUTY' });
   }));
@@ -122,27 +153,26 @@ async function main() {
     res.json((await slots.all({ doctor_id: req.params.id, status: 'AVAILABLE', ...upcomingFilter(today, nowT) }, { sort: { date: 1, start: 1 } })).map(slotView));
   }));
 
-  // ----- Ca lam viec (tu duyet) -----
-  app.post('/shifts', auth('doctor'), wrap(async (req, res) => {
-    const b = req.body || {};
-    b.weekday = Number(b.weekday); b.slotMinutes = Number(b.slotMinutes); b.fee = Number(b.fee);
-    if (!R.validWeekday(b.weekday) || !R.validTime(b.startTime) || !R.validTime(b.endTime) || !SLOT_OPTIONS.includes(b.slotMinutes) || !R.validDate(b.startDate) || !Number.isFinite(b.fee) || b.fee <= 0 || b.fee > 10000000)      throw new HttpError(400, 'INVALID_SHIFT', 'Thông tin ca chưa hợp lệ.');
-    const id = uid();
-    await shifts.insert({ id, doctor_id: req.user.id, weekday: b.weekday, start_time: b.startTime, end_time: b.endTime, slot_minutes: b.slotMinutes, fee: b.fee, start_date: b.startDate, status: 'SUBMITTED', reject_code: null, created_at: nowIso() });
-    const code = await checkShiftRules(req.user.id, b);
-    if (code) { await shifts.set({ id }, { status: 'REJECTED', reject_code: code }); return res.status(201).json({ id, status: 'REJECTED', rejectCode: code, message: REJECT_TEXT[code] }); }
-    await shifts.set({ id }, { status: 'APPROVED' });
-    bus.publish('shift.approved', { shiftId: id, doctorId: req.user.id });
-    res.status(201).json({ id, status: 'APPROVED' });
+  // Khung gio con trong cua mot chuyen khoa (gop cac bac si lai): benh nhan chon chuyen khoa + gio, he thong chon bac si luc dat.
+  app.get('/availability', auth(), wrap(async (req, res) => {
+    const specialty = C.str(req.query.specialty, 'specialty', { min: 1, max: 60 });
+    const docs = await doctorsCache.all({ status: 'active', specialty });
+    if (!docs.length) return res.json([]);
+    const today = ymd(new Date()); const nowT = fromMin(new Date().getHours() * 60 + new Date().getMinutes());
+    const rows = await slots.all({ doctor_id: { $in: docs.map((d) => d.id) }, status: 'AVAILABLE', ...upcomingFilter(today, nowT) }, { sort: { date: 1, start: 1 }, limit: 5000 });
+    const from = Date.now() + CONFIG.leadMinutes * 6e4; const to = Date.now() + 30 * 864e5; const byTime = new Map();
+    for (const s of rows) {
+      const at = localDate(s.date, s.start).getTime(); if (at < from || at > to) continue;
+      const k = `${s.date}|${s.start}`; const e = byTime.get(k) || { date: s.date, start: s.start, endTime: s.end_time, fee: s.fee, left: 0 };
+      e.left++; byTime.set(k, e);
+    }
+    res.json([...byTime.values()]);
   }));
-  app.get('/shifts/mine', auth('doctor'), wrap(async (req, res) => res.json((await shifts.all({ doctor_id: req.user.id }, { sort: { created_at: -1 } })).map((s) => ({ id: s.id, weekday: s.weekday, startTime: s.start_time, endTime: s.end_time, slotMinutes: s.slot_minutes, fee: s.fee, startDate: s.start_date, status: s.status, rejectCode: s.reject_code, message: REJECT_TEXT[s.reject_code] || null })))));
-  app.delete('/shifts/:id', auth('doctor'), wrap(async (req, res) => {
-    const s = await shifts.get({ id: req.params.id, doctor_id: req.user.id, status: 'APPROVED' });
-    if (!s) throw new HttpError(404, 'NOT_FOUND', 'Không tìm thấy ca đang áp dụng.');
-    if (await slots.get({ shift_id: s.id, status: { $in: ['HELD', 'BOOKED'] } })) throw new HttpError(409, 'HAS_BOOKINGS', 'Ca đã có lịch hẹn. Hãy dùng chức năng xin nghỉ phép để hủy và hoàn tiền cho bệnh nhân.');
-    await slots.del({ shift_id: s.id, status: 'AVAILABLE' });
-    await shifts.set({ id: s.id }, { status: 'CANCELLED' });
-    res.json({ ok: true });
+
+  // ----- Ca lam viec: do he thong xep, bac si chi xem -----
+  app.get('/shifts/mine', auth('doctor'), wrap(async (req, res) => {
+    const rows = await shifts.all({ doctor_id: req.user.id, status: 'APPROVED', date: { $gte: R.mondayOf(new Date()) } }, { sort: { date: 1, start_time: 1 } });
+    res.json(await Promise.all(rows.map(async (s) => ({ id: s.id, date: s.date, weekday: s.weekday, template: s.template, startTime: s.start_time, endTime: s.end_time, slotMinutes: s.slot_minutes, fee: s.fee, status: s.status, booked: await slots.count({ shift_id: s.id, status: { $in: ['HELD', 'BOOKED', 'DONE'] } }) }))));
   }));
 
   // ----- Nghi phep -----
@@ -159,18 +189,16 @@ async function main() {
   }));
   app.get('/leaves/mine', auth('doctor'), wrap(async (req, res) => res.json((await leaves.all({ doctor_id: req.user.id }, { sort: { from_date: -1 } })).map((l) => ({ id: l.id, fromDate: l.from_date, toDate: l.to_date, status: l.status })))));
 
-  // ----- Gio lam toi thieu moi tuan -----
-  const coverage = async () => R.coverageReport({ doctors: await doctorsCache.all({ status: 'active' }), shifts: await shifts.all({ status: 'APPROVED' }), minDoctors: MIN_DOCTORS });
+  // ----- So gio ca duoc xep moi tuan (muc tieu toi thieu 30 gio) -----
   app.get('/shifts/summary', auth('doctor'), wrap(async (req, res) => {
-    const minutes = R.weeklyMinutes(await shifts.all({ doctor_id: req.user.id, status: 'APPROVED' })); const rep = await coverage();
-    const last = (await coverageWeeks.all({ doctor_id: req.user.id, settled: true }, { sort: { week: -1 }, limit: 1 }))[0];
-    const lowWeeksInRow = last && last.under && !last.penalized ? last.strikes : 0;
-    res.json({ weeklyHours: Math.round(minutes / 6) / 10, minHours: R.MIN_WEEKLY_MIN / 60, ok: minutes >= R.MIN_WEEKLY_MIN, lowWeeksInRow, suspendAfter: R.LOW_HOURS_SUSPEND_AFTER, system: { doctorsWithShifts: rep.working, minDoctors: MIN_DOCTORS, ok: rep.enoughDoctors } });
+    const weeks = R.rosterWeeks(new Date(), ROSTER_WEEKS); const current = weeks[0];
+    const rows = await shifts.all({ doctor_id: req.user.id, status: 'APPROVED', date: { $gte: weeks[0], $lte: R.addDaysStr(weeks[weeks.length - 1], 6) } });
+    res.json({ minHours: R.MIN_WEEKLY_MIN / 60, weeks: weeks.map((w) => { const mine = rows.filter((s) => s.date >= w && s.date <= R.addDaysStr(w, 6)); const m = R.weeklyMinutes(mine); return { weekStart: w, shifts: mine.length, hours: Math.round(m / 6) / 10, ok: m >= R.MIN_WEEKLY_MIN, current: w === current }; }) });
   }));
-  C.metrics.gauge('doctors_active_with_shifts', 'So bac si active co it nhat mot ca da duyet', async () => (await coverage()).working);
-  C.metrics.gauge('doctors_below_min_hours', 'So bac si active chua du gio ca toi thieu moi tuan', async () => (await coverage()).under.length);
+  C.metrics.gauge('roster_shifts_upcoming', 'So ca da xep tu hom nay tro di', async () => shifts.count({ status: 'APPROVED', date: { $gte: ymd(new Date()) } }));
+  C.metrics.gauge('doctors_active', 'So bac si dang active', async () => doctorsCache.count({ status: 'active' }));
 
-  // ----- Bac si bao ban dot xuat: huy mot lich hen co ly do chinh dang -----
+  // ----- Bac si bao ban dot xuat: chuyen lich cho bac si khac, het nguoi moi huy va hoan 100% -----
   app.post('/appointments/:id/doctor-cancel', auth('doctor'), wrap(async (req, res) => {
     const reason = String((req.body || {}).reason || '').toUpperCase(); const note = String((req.body || {}).note || '').slice(0, 300);
     if (!R.EXCUSE_REASONS.includes(reason)) throw new HttpError(400, 'INVALID_REASON', `Lý do phải là một trong: ${R.EXCUSE_REASONS.join(', ')}.`);
@@ -179,27 +207,45 @@ async function main() {
     if (!['pending', 'confirmed', 'rescheduled'].includes(a.status)) throw new HttpError(409, 'CANNOT_CANCEL', 'Lịch hẹn không còn ở trạng thái có thể hủy.');
     if (localDate(a.date, a.start).getTime() <= Date.now()) throw new HttpError(409, 'ALREADY_STARTED', 'Đã quá giờ hẹn, không thể báo bận.');
     const since = new Date(Date.now() - R.EXCUSE_WINDOW_DAYS * 864e5).toISOString();
-    const prior = await appts.count({ doctor_id: req.user.id, excused_at: { $gte: since } });
+    const prior = await appts.count({ excused_by: req.user.id, excused_at: { $gte: since } });
     const decision = R.excuseDecision(prior);
-    const done = await cancelAppointment(a.id, { by: 'DOCTOR', reason: `DOCTOR_${reason}`, refundPercent: 100, slotAfter: 'BLOCKED', slotReason: `DOCTOR_${reason}` });
+    const done = await cancelOrReassign(a, { by: 'DOCTOR', reason: `DOCTOR_${reason}`, refundPercent: 100, slotAfter: 'BLOCKED', slotReason: `DOCTOR_${reason}` });
     if (!done) throw new HttpError(409, 'CANNOT_CANCEL', 'Lịch hẹn vừa được xử lý ở nơi khác.');
-    await appts.update({ id: a.id }, { $set: { excused_at: nowIso(), excuse_reason: reason, excuse_note: note, excuse_counted: decision === 'COUNTED' } });
+    await appts.update({ id: a.id }, { $set: { excused_at: nowIso(), excused_by: req.user.id, excuse_reason: reason, excuse_note: note, excuse_counted: decision === 'COUNTED' } });
     if (decision === 'COUNTED') bus.publish('doctor.cancel_counted', { doctorId: a.doctor_id, appointmentId: a.id, patientId: a.patient_id });
-    res.json({ ok: true, excused: decision === 'EXCUSED', countedAsAbsence: decision === 'COUNTED', freeLeft: Math.max(0, R.EXCUSE_LIMIT - prior - 1) });
+    res.json({ ok: true, reassigned: done === 'REASSIGNED', excused: decision === 'EXCUSED', countedAsAbsence: decision === 'COUNTED', freeLeft: Math.max(0, R.EXCUSE_LIMIT - prior - 1) });
   }));
 
   // ----- Dat lich -----
+  // Dat lich: benh nhan chi chon chuyen khoa + ngay + gio, he thong chon bac si (it lich nhat trong ngay, hoa thi theo id).
+  // Van chap nhan `slotId` de kiem thu truc tiep mot slot (test dong thoi, e2e).
   app.post('/appointments', auth('patient'), wrap(async (req, res) => {
-    const slot = await slots.get({ id: C.str((req.body || {}).slotId, 'slotId', { min: 1, max: 64 }) });
-    if (!slot) throw new HttpError(404, 'SLOT_NOT_FOUND', 'Không tìm thấy khung giờ này.');
-    const startAt = localDate(slot.date, slot.start);
+    const b = req.body || {}; let date, start, direct = null;
+    if (b.slotId) {
+      direct = await slots.get({ id: C.str(b.slotId, 'slotId', { min: 1, max: 64 }) });
+      if (!direct) throw new HttpError(404, 'SLOT_NOT_FOUND', 'Không tìm thấy khung giờ này.');
+      date = direct.date; start = direct.start;
+    } else {
+      C.str(b.specialty, 'specialty', { min: 1, max: 60 });
+      if (!R.validDate(b.date) || !R.validTime(b.start)) throw new HttpError(400, 'INVALID_FIELD', 'Hãy chọn chuyên khoa, ngày và giờ khám.');
+      date = b.date; start = b.start;
+    }
+    const startAt = localDate(date, start);
     if (startAt - Date.now() < CONFIG.leadMinutes * 6e4 || startAt < Date.now()) throw new HttpError(409, 'TOO_SOON', 'Khung giờ này đã quá gần. Hãy chọn khung giờ khác.');
     if (startAt - Date.now() > 30 * 864e5) throw new HttpError(409, 'TOO_FAR', 'Chỉ đặt trước tối đa 30 ngày.');
-    if (await appts.get({ patient_id: req.user.id, date: slot.date, start: slot.start, status: { $in: ACTIVE_APPT } })) throw new HttpError(409, 'PATIENT_CLASH', 'Bạn đã có lịch khác vào đúng giờ này.');
-    const doc = await doctorsCache.get({ id: slot.doctor_id });
+    if (await appts.get({ patient_id: req.user.id, date, start, status: { $in: ACTIVE_APPT } })) throw new HttpError(409, 'PATIENT_CLASH', 'Bạn đã có lịch khác vào đúng giờ này.');
     const id = uid(); const expires = new Date(Date.now() + CONFIG.holdMinutes * 6e4).toISOString();
     // Optimistic locking: chi giu cho khi slot con AVAILABLE dung version da doc. Nguoi den sau khong khop dieu kien nen bi tu choi.
-    if (!(await R.holdSlot(slots, slot, id))) throw new HttpError(409, 'SLOT_TAKEN', 'Khung giờ này vừa có người đặt. Vui lòng chọn khung giờ khác.');
+    let slot = null;
+    if (direct) { if (await R.holdSlot(slots, direct, id)) slot = direct; }
+    else {
+      const ids = (await doctorsCache.all({ status: 'active', specialty: b.specialty })).map((d) => d.id);
+      const cands = ids.length ? await slots.all({ doctor_id: { $in: ids }, date, start, status: 'AVAILABLE' }) : [];
+      for (const c of R.rankDoctors(cands, await loadByDoctor(date, ids))) if (await R.holdSlot(slots, c, id)) { slot = c; break; } // bac si dau bi nguoi khac giu truoc thi thu bac si ke tiep
+    }
+    if (!slot) throw new HttpError(409, 'SLOT_TAKEN', 'Khung giờ này vừa hết chỗ. Vui lòng chọn khung giờ khác.');
+    const doc = await doctorsCache.get({ id: slot.doctor_id });
+    if (!doc) { await releaseSlot(slot.id); throw new HttpError(404, 'SLOT_NOT_FOUND', 'Không tìm thấy bác sĩ của khung giờ này.'); }
     const appt = { id, slot_id: slot.id, patient_id: req.user.id, patient_name: req.user.name, doctor_id: slot.doctor_id, doctor_name: doc.full_name, specialty: doc.specialty, date: slot.date, start: slot.start, fee: slot.fee, status: 'pending', expires_at: expires, retry_count: 0, cancelled_by: null, refund_percent: null, released: false, created_at: nowIso() };
     try { await appts.insert(appt); await apptLog.insert({ appointment_id: id, from_status: 'start', to_status: 'pending', reason: 'SLOT_HELD', at: nowIso() }); }
     catch (e) { await releaseSlot(slot.id); throw e; } // buoc bu tru: tra slot neu khong tao duoc lich
@@ -271,14 +317,14 @@ async function main() {
 
   // ===== Xu ly su kien (idempotent vi RabbitMQ giao it nhat mot lan) =====
   const upsertDoc = (d, status) => doctorsCache.upsert({ id: d.doctorId }, { full_name: d.fullName, specialty: d.specialty, status });
-  bus.on('doctor.verified', async (d) => upsertDoc(d, 'active'));
+  bus.on('doctor.verified', async (d) => { await upsertDoc(d, 'active'); await rosterAndGenerate(); }); // bac si moi duoc xac thuc: xep ca ngay
   bus.on('doctor.on_leave', async (d) => upsertDoc(d, 'on_leave'));
-  bus.on('doctor.returned', async (d) => { await upsertDoc(d, 'active'); await generateAll(); });
+  bus.on('doctor.returned', async (d) => { await upsertDoc(d, 'active'); await rosterAndGenerate(); });
   bus.on('doctor.suspended', async (d) => { await upsertDoc(d, 'suspended'); await blockFutureSlots(d.doctorId, 'DOCTOR_STATUS', ymd(new Date())); });
   bus.on('doctor.deactivated', async (d) => { await upsertDoc(d, 'deactivated'); await blockFutureSlots(d.doctorId, 'DOCTOR_STATUS', ymd(new Date())); });
-  bus.on('doctor.reactivated', async (d) => { await upsertDoc(d, 'active'); await slots.updateMany({ doctor_id: d.doctorId, status: 'BLOCKED', block_reason: 'DOCTOR_STATUS', date: { $gte: ymd(new Date()) } }, { $set: { status: 'AVAILABLE', block_reason: null } }); await generateAll(); });
-  bus.on('shift.approved', async (d) => { const s = await shifts.get({ id: d.shiftId }); if (s) log('scheduling', `sinh ${await generateForShift(s)} slot cho ca ${s.id.slice(0, 8)}`); });
-  bus.on('leave.approved', async (d) => blockFutureSlots(d.doctorId, 'LEAVE', d.fromDate, d.toDate));
+  bus.on('doctor.reactivated', async (d) => { await upsertDoc(d, 'active'); await slots.updateMany({ doctor_id: d.doctorId, status: 'BLOCKED', block_reason: 'DOCTOR_STATUS', date: { $gte: ymd(new Date()) } }, { $set: { status: 'AVAILABLE', block_reason: null } }); await rosterAndGenerate(); });
+  // Nghi phep: huy cac ca trong ky nghi (de tinh dung gio), khoa slot, chuyen lich da dat cho bac si khac, roi xep bu ca vao ngay khac.
+  bus.on('leave.approved', async (d) => { await shifts.updateMany({ doctor_id: d.doctorId, status: 'APPROVED', date: { $gte: d.fromDate, $lte: d.toDate } }, { $set: { status: 'CANCELLED', cancel_reason: 'LEAVE' } }); await blockFutureSlots(d.doctorId, 'LEAVE', d.fromDate, d.toDate); await rosterAndGenerate(); });
 
   bus.on('payment.completed', async (d) => {
     const a = await appts.get({ id: d.appointmentId });
@@ -320,27 +366,10 @@ async function main() {
       for (const l of await leaves.all({ status: 'ACTIVE', to_date: { $lt: today } })) if (await leaves.update({ id: l.id, status: 'ACTIVE' }, { $set: { status: 'ENDED' } })) bus.publish('doctor.leave_ended', { doctorId: l.doctor_id });
     } catch (e) { log('scheduling', 'job nghi phep loi:', e.message); }
   }, 15000);
-  generateAll().catch(() => {}); setInterval(() => generateAll().catch(() => {}), 10 * 60 * 1000);
-  // Nhac bac si chua du gio ca toi thieu: moi bac si chi nhan mot nhac nho moi tuan (khoa `key` duy nhat), nen chay lai khong gui trung.
-  const coverageCheck = async () => {
-    const rep = await coverage(); const wk = weekKey();
-    if (!rep.enoughDoctors) log('scheduling', `canh bao: tuan nay chi co ${rep.working}/${MIN_DOCTORS} bac si co ca`);
-    // Ghi so gio hien tai cua tuan nay cho tung bac si active (chua chot). Tuan qua di moi duoc chot o buoc ben duoi.
-    for (const r of rep.rows) await coverageWeeks.upsert({ key: `${r.doctorId}:${wk}`, settled: false }, { minutes: r.minutes, under: r.minutes < R.MIN_WEEKLY_MIN }, { doctor_id: r.doctorId, week: wk, strikes: 0, penalized: false });
-    // Chot cac tuan da qua: dem so tuan lien tiep thieu gio roi nhac / canh cao / tam khoa. `claim` bao dam moi tuan chi chot mot lan.
-    for (const w of await coverageWeeks.all({ settled: false, week: { $lt: wk } }, { sort: { week: 1 } })) {
-      const prev = await coverageWeeks.get({ key: `${w.doctor_id}:${prevWeek(w.week)}` });
-      const strikes = w.under ? (prev && prev.under && !prev.penalized ? prev.strikes : 0) + 1 : 0;
-      const level = R.lowHoursPenalty(strikes);
-      if (!(await coverageWeeks.claim({ key: w.key, settled: false }, { $set: { settled: true, strikes, penalized: level === 'SUSPEND' } }))) continue;
-      const ev = { doctorId: w.doctor_id, minutes: w.minutes, minMinutes: R.MIN_WEEKLY_MIN, strikes };
-      if (level === 'WARN') bus.publish('doctor.low_hours_warning', ev);
-      if (level === 'SUSPEND') bus.publish('doctor.low_hours_suspend', ev);
-    }
-    for (const r of rep.under) if (await coverageAlerts.insertIgnore({ key: `${r.doctorId}:${wk}`, doctor_id: r.doctorId, week: wk, at: nowIso() })) bus.publish('doctor.low_hours', { doctorId: r.doctorId, minutes: r.minutes, minMinutes: R.MIN_WEEKLY_MIN });
-  };
-  setTimeout(() => coverageCheck().catch((e) => log('scheduling', 'job gio toi thieu loi:', e.message)), 20000).unref();
-  setInterval(() => coverageCheck().catch((e) => log('scheduling', 'job gio toi thieu loi:', e.message)), Number(process.env.COVERAGE_CHECK_MS || 6 * 36e5)).unref();
+  // Cac ca cu kieu tu dang ky (khong co ngay cu the) khong con duoc dung: dong lai de khong sinh them slot.
+  await shifts.updateMany({ date: { $exists: false }, status: 'APPROVED' }, { $set: { status: 'CANCELLED', cancel_reason: 'LEGACY' } });
+  // UC13: moi 10 phut xep them ca (tuan moi, bac si moi) va sinh slot; lan dau chay ngay khi khoi dong.
+  rosterAndGenerate().catch(() => {}); setInterval(() => rosterAndGenerate().catch(() => {}), 10 * 60 * 1000);
   C.finish(app, 'scheduling', 3002);
 }
 main().catch((e) => { console.error(e); process.exit(1); });

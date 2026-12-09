@@ -93,6 +93,7 @@ async function main() {
   const cache = (d) => apptsCache.upsert({ appointment_id: d.appointmentId }, { patient_id: d.patientId, patient_name: d.patientName, doctor_id: d.doctorId, doctor_name: d.doctorName, date: d.date, start: d.start }, { status: 'confirmed' });
   bus.on('appointment.confirmed', async (d) => cache(d));
   bus.on('appointment.rescheduled', async (d) => cache(d));
+  bus.on('appointment.reassigned', async (d) => cache(d)); // doi bac si: ban sao lich cap nhat de bac si moi xem duoc ho so
   bus.on('appointment.cancelled', async (d) => { await apptsCache.update({ appointment_id: d.appointmentId, status: { $ne: 'completed' } }, { $set: { status: 'cancelled' } }); });
   bus.on('consultation.started', async (d) => { await apptsCache.update({ appointment_id: d.appointmentId, status: 'confirmed' }, { $set: { status: 'in_progress' } }); });
   bus.on('patient.no_show', async (d) => { await apptsCache.update({ appointment_id: d.appointmentId, status: 'confirmed' }, { $set: { status: 'no_show' } }); });
